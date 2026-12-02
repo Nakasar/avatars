@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Village Breign</title>
+    <link rel="stylesheet" href="/src/world/world.css" />
+  </head>
+  <body>
+    <canvas id="game" aria-label="Village en vue isométrique"></canvas>
+
+    <!-- Écran d'accueil : connexion à l'organisation Breign -->
+    <section id="title" class="title">
+      <div class="panel">
+        <h1>Le village Breign</h1>
+        <p class="lead">Promenez-vous dans le village et discutez avec les agents de votre organisation, qui vaquent à leurs occupations.</p>
+        <p id="title-status" class="status" role="status"></p>
+        <div id="title-out">
+          <button type="button" id="login" class="btn primary">Se connecter avec Breign</button>
+          <details id="org-box" class="fold">
+            <summary>Organisation : <span id="org-summary"></span></summary>
+            <label>Client OAuth (client id)
+              <input id="oauthClientId" autocomplete="off" spellcheck="false" placeholder="id du client de l’organisation" />
+            </label>
+            <label>Secret du client — seulement pour un client confidentiel
+              <input id="oauthClientSecret" type="password" autocomplete="off" placeholder="vide pour un client public" />
+            </label>
+            <label>Resource — optionnel
+              <input id="oauthResource" autocomplete="off" spellcheck="false" placeholder="par défaut : l’URL de l’API" />
+            </label>
+            <small>Le même réglage que l’avatar : client créé dans l’écran Applications de l’organisation Breign, avec l’adresse de retour <code id="org-callback"></code>. L’organisation est celle du client.</small>
+          </details>
+          <details class="fold">
+            <summary>Utiliser une clé API à la place</summary>
+            <div class="row">
+              <input id="apiKey" type="password" autocomplete="off" placeholder="x-api-key" />
+              <button type="button" id="use-key" class="btn">Entrer</button>
+            </div>
+          </details>
+          <button type="button" id="demo" class="btn ghost">Visiter en mode démo (sans compte)</button>
+        </div>
+        <div id="title-in" hidden>
+          <p class="account">Connecté : <b id="account-name"></b></p>
+          <button type="button" id="enter" class="btn primary">Entrer dans le village</button>
+          <button type="button" id="logout-title" class="btn ghost">Se déconnecter</button>
+        </div>
+        <a class="back" href="/">← Revenir à l’avatar</a>
+      </div>
+    </section>
+
+    <!-- Interface en jeu -->
+    <header id="hud" class="hud" hidden>
+      <div class="plate"><span class="flag">🏡</span> <span id="village-name">Village</span></div>
+      <button type="button" id="roster-btn" class="chip">Habitants <span id="roster-count"></span></button>
+      <span class="spacer"></span>
+      <button type="button" id="help-btn" class="chip" aria-label="Aide">?</button>
+      <a class="chip" href="/" title="Revenir à l’avatar">Avatar</a>
+      <button type="button" id="logout" class="chip">Quitter</button>
+    </header>
+
+    <div id="prompt" class="prompt" hidden></div>
+
+    <aside id="roster" class="roster" hidden>
+      <h2>Habitants <button type="button" id="roster-close" class="x" aria-label="Fermer">✕</button></h2>
+      <p class="sub">Choisissez quelqu’un : il vient vous voir.</p>
+      <ul id="roster-list"></ul>
+    </aside>
+
+    <aside id="help" class="help" hidden>
+      <h2>Commandes <button type="button" id="help-close" class="x" aria-label="Fermer">✕</button></h2>
+      <ul>
+        <li><kbd>Z Q S D</kbd> / <kbd>W A S D</kbd> / flèches : marcher</li>
+        <li>Clic ou toucher : aller à un endroit, ou parler à quelqu’un</li>
+        <li><kbd>E</kbd> ou <kbd>Espace</kbd> : parler au villageois tout proche</li>
+        <li><kbd>Échap</kbd> : fermer la discussion</li>
+        <li>Molette : zoom</li>
+      </ul>
+    </aside>
+
+    <!-- Discussion avec un villageois -->
+    <section id="dialog" class="dialog" hidden aria-live="polite">
+      <div id="dialog-portrait" class="portrait"></div>
+      <div class="dialog-body">
+        <div class="nameplate"><span id="dialog-name"></span></div>
+        <div id="dialog-log" class="log"></div>
+        <form id="dialog-form" class="reply">
+          <input id="dialog-input" autocomplete="off" />
+          <button type="submit" class="btn primary">Dire</button>
+        </form>
+      </div>
+      <button type="button" id="dialog-close" class="x" aria-label="Fermer la discussion">✕</button>
+    </section>
+
+    <div id="toast" class="toast" role="alert" hidden></div>
+
+    <script type="module" src="/src/world/main.ts"></script>
+  </body>
+</html>
