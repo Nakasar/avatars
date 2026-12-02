@@ -5,6 +5,8 @@
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/breign-api/:path*", "destination": "https://api.breign.eu/:path*" },
+    { "source": "/world", "destination": "/world.html" },
+    { "source": "/world/:path*", "destination": "/world.html" },
     { "source": "/((?!breign-api/|assets/|basis/|models/).*)", "destination": "/index.html" }
   ]
 }

@@ -753,8 +753,12 @@ async function boot() {
       saveSettings(settings);
     }
   } catch (e) {
-    showError(await describeError(e));
+    // Connexion lancée depuis le village : l'erreur s'y affichera.
+    if (location.pathname.startsWith('/world')) sessionStorage.setItem('breign-world:error', await describeError(e));
+    else showError(await describeError(e));
   }
+  // Retour de connexion pour le village (/world) : on recharge sa propre page.
+  if (location.pathname.startsWith('/world')) return location.replace(location.href);
   renderAccount();
   const q = new URLSearchParams(location.search);
   if (q.get('login') === '1') {

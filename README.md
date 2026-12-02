@@ -276,3 +276,13 @@ Le flux utilise, avec un client OAuth d'organisation (saisi dans ⚙ ou `VITE_BR
   (`audio.src`, `src`, `url`) ou de l'audio en base64 (`audio.data`), encodé ou PCM16 brut.
 - Les champs de la trame `avatar.turn` ne sont pas documentés : l'avatar lit `messageId` et
   `text` s'ils sont présents, et reste tolérant sinon.
+
+## Le village (`/world`)
+
+Une seconde interface : un village en vue isométrique, en pixel art dessiné par programme (aucun fichier image). On se connecte à une organisation Breign (même session et même client OAuth que l’avatar, réglés dans ⚙ ou sur l’écran d’accueil du village) ; chaque agent de l’organisation devient un villageois qui vaque à ses occupations (puits, marché, potager, étang, verger, maison…). Toute la simulation tourne dans le navigateur.
+
+- `ZQSD` / `WASD` / flèches pour marcher, clic ou toucher pour aller quelque part, `E` pour parler au villageois le plus proche, molette pour le zoom.
+- **Habitants** : la liste des agents ; en choisir un le fait venir jusqu’à vous.
+- La discussion utilise l’API de chat de l’agent (comme l’avatar sans application) ; les codes d’action sont retirés du texte affiché.
+- `?demo=1` : visite sans compte, avec des villageois fictifs ; `?time=day|dusk|night` force l’heure (sinon l’heure locale, lampadaires et fenêtres éclairés la nuit).
+- Code : `src/world/` (carte `map.ts`, sprites `sprites.ts`, rendu et tri isométrique `render.ts`, villageois `entities.ts`, discussion `dialogue.ts`).

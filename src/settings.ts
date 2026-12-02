@@ -1,7 +1,7 @@
 import type { BreignSettings } from './breign/BreignService';
 import type { BreignAccount, OAuthSettings } from './breign/oauth';
 import type { Appearance } from './avatar/Character';
-import { isOrbColor, type OrbColor } from './orb/Orb';
+import { isOrbColor, type OrbColor } from './orb/colors';
 
 export interface AppSettings extends BreignSettings, OAuthSettings {
   modelUrl: string;
