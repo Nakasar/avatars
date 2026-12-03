@@ -736,7 +736,10 @@ function nearest(): Villager | undefined {
   return best;
 }
 
+let lastPrompt: string | null = null;
 function showPrompt(text: string | null) {
+  if (text === lastPrompt) return;
+  lastPrompt = text;
   const prompt = $('prompt');
   if (!text) return void (prompt.hidden = true);
   prompt.hidden = false;
@@ -749,7 +752,7 @@ function showPrompt(text: string | null) {
 let last = performance.now();
 let rosterTick = 0;
 function frame(now: number) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
   const t = now / 1000;
   if (playing) {
