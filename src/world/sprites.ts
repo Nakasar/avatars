@@ -1,4 +1,30 @@
 import { buildingSprite } from './buildings';
+import { cyberBuildingSprite } from './cyberbuildings';
+import {
+  cyberBarback,
+  cyberBarcounter,
+  cyberBed,
+  cyberBrazier,
+  cyberCauldron,
+  cyberChair,
+  cyberCounter,
+  cyberDais,
+  cyberDesk,
+  cyberFloorSlabColors,
+  cyberFurnace,
+  cyberHearth,
+  cyberInteriorWall,
+  cyberLongtable,
+  cyberMaptable,
+  cyberOrrery,
+  cyberPlant,
+  cyberProp,
+  cyberShelf,
+  cyberStation,
+  cyberStool,
+  cyberTable,
+  cyberVault,
+} from './cyberinteriors';
 import {
   anvil,
   barback,
@@ -34,6 +60,7 @@ import {
 } from './interiors';
 import { Ground, TH, TW, type TileMap, type WorldObject } from './map';
 import { canvas, disc, ellipse, fillPoly, hash, line, mirror, mixHex, outline, px, rng, shade, tone, type Ctx, type Pt } from './pixel';
+import { getTheme, isCyber } from './theme';
 
 /**
  * Tous les visuels du village, dessinés par programme : tuiles, décor, bâtiments médiévaux-fantastiques,
@@ -77,7 +104,139 @@ const RUGS: Array<[string, string, string, string]> = [
   ['#b56e2c', '#7a4518', '#d48d44', '#8f2e34'],
 ];
 
+function cyberGroundTile(g: Ground, tint: number, seed: number) {
+  const [c, ctx] = canvas(TW, TH);
+  const R = rng(seed);
+  const concrete = ['#1e2433', '#232a3b', '#1a202e'];
+  const cyberFloors = ['#232a3b', '#1d2433', '#262f42', '#1f2533'];
+  const cyberRugs: Array<[string, string, string]> = [
+    ['#36142e', '#ff2e93', '#ff75b8'],
+    ['#10283d', '#00e5ff', '#7af2ff'],
+    ['#10332b', '#39ff88', '#8cffba'],
+    ['#281845', '#a855f7', '#d4a3ff'],
+    ['#382612', '#ffaa2b', '#ffd27a'],
+  ];
+  const base =
+    g === Ground.Floor ? (tint === 4 ? '#222836' : tint === 6 ? '#141a2e' : tint === 7 ? '#d4e8ec' : tint === 8 ? '#182b2a' : tint === 5 ? '#2e2629' : cyberFloors[tint % cyberFloors.length]) :
+    g === Ground.Rug ? cyberRugs[tint % cyberRugs.length][0] :
+    g === Ground.Mat ? '#122c3d' :
+    g === Ground.Grass ? concrete[tint % concrete.length] :
+    g === Ground.Path ? '#2b3140' :
+    g === Ground.Plaza ? (tint === 5 ? '#1c202b' : '#2d3548') :
+    g === Ground.Sand ? '#3d4559' :
+    g === Ground.Soil ? '#19242c' : '#121d38';
+  diamond((x, y) => px(ctx, x, y, base));
+
+  if (g === Ground.Grass) {
+    // Dalles urbaines sombres avec joints métalliques et micro-reflets néon.
+    diamond((x, y) => {
+      const u = (x + 2 * y) % 16, v = (x - 2 * y + 64) % 16;
+      if (u === 0 || v === 0) px(ctx, x, y, '#141824');
+      else if (R() < 0.03) px(ctx, x, y, '#2f384f');
+      else if (R() < 0.008) px(ctx, x, y, R() < 0.5 ? '#225566' : '#4a2346');
+    });
+  } else if (g === Ground.Path) {
+    // Asphalte humide avec marquage au sol cyan/ambre discret.
+    diamond((x, y) => {
+      const r = R();
+      const mid = Math.abs(x - 16) <= 1 && (y === 7 || y === 8);
+      if (mid && seed % 3 === 0) px(ctx, x, y, '#2db8cc');
+      else if (r < 0.06) px(ctx, x, y, '#202533');
+      else if (r < 0.09) px(ctx, x, y, '#3b4357');
+    });
+  } else if (g === Ground.Plaza) {
+    // Place centrale high-tech (circuits & plaques d'acier brossé).
+    const lab = tint === 5;
+    diamond((x, y) => {
+      const u = (x + 2 * y) % 8, v = (x - 2 * y + 64) % 8;
+      if (u === 0 || v === 0) px(ctx, x, y, lab ? '#131620' : '#1b2233');
+      else if (u === 4 && v === 4) px(ctx, x, y, lab ? '#a86420' : '#266d85');
+      else if (u === 1 || v === 1) px(ctx, x, y, tone(base, 0.14));
+    });
+  } else if (g === Ground.Sand) {
+    // Quai de béton avec bordure industrielle.
+    diamond((x, y) => {
+      const u = (x + 2 * y) % 8;
+      if (u === 0) px(ctx, x, y, '#2b3242');
+      else if (R() < 0.06) px(ctx, x, y, '#4e5870');
+    });
+  } else if (g === Ground.Soil) {
+    // Bacs hydroponiques sombres à canaux UV.
+    diamond((x, y) => {
+      const s = (x - 2 * y + 64) % 6;
+      if (s === 0) px(ctx, x, y, '#224f5e');
+      else if (s === 3) px(ctx, x, y, '#111921');
+    });
+  } else if (g === Ground.Floor && tint === 4) {
+    // Damier obsidienne & chrome (Tour de contrôle).
+    diamond((x, y) => {
+      const a = Math.floor((x + 2 * y) / 16), b = Math.floor((x - 2 * y + 64) / 16);
+      const u = (x + 2 * y) % 16, v = (x - 2 * y + 64) % 16;
+      const col = (a + b) % 2 === 0 ? '#1b2130' : '#4a556e';
+      px(ctx, x, y, u === 0 || v === 0 ? '#0f131f' : col);
+    });
+  } else if (g === Ground.Floor && tint === 6) {
+    // Sol circuit-board bleu nuit à pistes cyan lumineuses (Datacenter / Netrunner).
+    diamond((x, y) => {
+      const u = (x + 2 * y) % 16, v = (x - 2 * y + 64) % 16;
+      if (u === 0 || v === 0) px(ctx, x, y, '#0b1020');
+      else if (u === 8 && v === 8) px(ctx, x, y, '#00e5ff');
+      else if (u === 8 || v === 8) px(ctx, x, y, '#1d3b5c');
+    });
+  } else if (g === Ground.Floor && tint === 7) {
+    // Carrelage diner rétro-futuriste menthe & blanc (cuisine / ramen).
+    diamond((x, y) => {
+      const a = Math.floor((x + 2 * y) / 8), b = Math.floor((x - 2 * y + 64) / 8);
+      const u = (x + 2 * y) % 8, v = (x - 2 * y + 64) % 8;
+      const col = (a + b) % 2 === 0 ? '#ccebe8' : '#58a8a8';
+      px(ctx, x, y, u === 0 || v === 0 ? '#32666b' : col);
+    });
+  } else if (g === Ground.Floor && tint === 8) {
+    // Caillebotis de serre hydroponique sur canaux néon émeraude.
+    diamond((x, y) => {
+      const u = (x + 2 * y) % 8, v = (x - 2 * y + 64) % 8;
+      if (u === 0 || v === 0) px(ctx, x, y, '#29b86c');
+      else px(ctx, x, y, (u + v) % 2 ? '#1e3030' : '#263c3b');
+    });
+  } else if (g === Ground.Floor && tint === 5) {
+    // Carrelage sombre à joints ambre (Cyber-bar / Stratégie).
+    diamond((x, y) => {
+      const u = (x + 2 * y) % 8, v = (x - 2 * y + 64) % 8;
+      if (u === 0 || v === 0) px(ctx, x, y, '#5e4028');
+      else if (u === 1 || v === 1) px(ctx, x, y, '#3e3338');
+    });
+  } else if (g === Ground.Floor) {
+    // Plaques de pont métallique / parquet synthétique sombre.
+    diamond((x, y) => {
+      const u = (x - 2 * y + 64) % 8, lane = Math.floor((x - 2 * y + 64) / 8);
+      if (u === 0) px(ctx, x, y, tone(base, -0.32));
+      else if (u === 1) px(ctx, x, y, tone(base, 0.14));
+      else if (lane % 2 === 0) px(ctx, x, y, tone(base, 0.05));
+    });
+  } else if (g === Ground.Rug) {
+    // Tapis holographique bordé de néon !
+    const [, neon, hi] = cyberRugs[tint % cyberRugs.length];
+    diamond((x, y) => {
+      const u = (x + 2 * y) % 8, v = (x - 2 * y + 64) % 8;
+      const edge = Math.min(y, TH - 1 - y);
+      if (edge < 1) px(ctx, x, y, neon);
+      else if (u === 4 && v === 4) px(ctx, x, y, hi);
+      else if (u === 0 || v === 0) px(ctx, x, y, tone(neon, -0.45));
+    });
+  } else if (g === Ground.Mat) {
+    // Sas de sortie holographique cyan !
+    diamond((x, y) => {
+      const edge = Math.min(y, TH - 1 - y);
+      if (edge < 1) px(ctx, x, y, '#00e5ff');
+      else if (edge === 1) px(ctx, x, y, '#8cf8ff');
+      else if ((x + 2 * y) % 4 < 2) px(ctx, x, y, '#1d4c66');
+    });
+  }
+  return c;
+}
+
 function groundTile(g: Ground, tint: number, seed: number) {
+  if (isCyber()) return cyberGroundTile(g, tint, seed);
   const [c, ctx] = canvas(TW, TH);
   const R = rng(seed);
   const rugPal = RUGS[tint % RUGS.length];
@@ -239,8 +398,21 @@ function groundTile(g: Ground, tint: number, seed: number) {
   return c;
 }
 
-/** Fleurs sauvages, touffes d'herbe et petits champignons (dans le cache du sol). */
+/** Fleurs sauvages / touffes (médiéval) ou micro-détails néon/câbles urbains (cyberpunk). */
 function drawDecor(ctx: Ctx, cx: number, cy: number, kind: number, R: () => number) {
+  if (isCyber()) {
+    if (kind === 5) {
+      // Petite grille d'aération au sol.
+      px(ctx, cx - 2, cy - 1, '#121622', 5, 3);
+      px(ctx, cx - 1, cy, '#354059', 3, 1);
+      return;
+    }
+    const cols = ['#00e5ff', '#ff2e93', '#39ff88', '#ffaa2b'];
+    const col = cols[(kind - 1) % cols.length];
+    px(ctx, cx - 2, cy, '#161c2b', 4, 2);
+    px(ctx, cx - 1, cy - 1, col, 2, 1);
+    return;
+  }
   if (kind === 5) {
     const d = '#3c7530', m = '#4e8f3b', hi = '#78b853';
     px(ctx, cx - 2, cy, d); px(ctx, cx - 1, cy - 1, m); px(ctx, cx, cy - 2, hi);
@@ -277,7 +449,8 @@ export function bakeGround(map: TileMap) {
   const ox = map.h * (TW / 2);
   const cache = new Map<string, HTMLCanvasElement>();
   const R = rng(99);
-  const [slabL, slabR] = map.outdoor ? ['', ''] : floorSlabColors(wallTone);
+  const cyber = isCyber();
+  const [slabL, slabR] = map.outdoor ? ['', ''] : cyber ? cyberFloorSlabColors() : floorSlabColors(wallTone);
   const thick = 6;
   const isFloor = (x: number, y: number) => map.inside(x, y) && map.ground[map.idx(x, y)] !== Ground.Void;
 
@@ -287,13 +460,13 @@ export function bakeGround(map: TileMap) {
       const g = map.ground[i];
       if (g === Ground.Void) continue;
       const variant = hash(`${x},${y}`) % 4;
-      const key = `${g}:${map.tint[i]}:${variant}`;
+      const key = `${getTheme()}:${g}:${map.tint[i]}:${variant}`;
       let t = cache.get(key);
       if (!t) cache.set(key, (t = groundTile(g, map.tint[i], hash(key))));
       const sx = ox + ((x - y) * TW) / 2 - TW / 2, sy = ((x + y) * TH) / 2;
       ctx.drawImage(t, sx, sy);
       if (map.decor[i]) drawDecor(ctx, sx + TW / 2, sy + TH / 2, map.decor[i], R);
-      if ((g === Ground.Path || g === Ground.Sand || g === Ground.Plaza) && map.outdoor && R() < 0.6) {
+      if (!cyber && (g === Ground.Path || g === Ground.Sand || g === Ground.Plaza) && map.outdoor && R() < 0.6) {
         if (map.g(x, y - 1) === Ground.Grass) for (let k = 0; k < 3; k++) px(ctx, sx + 18 + k * 4, sy + 1 + k * 2, GRASS[map.tint[i]]);
         if (map.g(x - 1, y) === Ground.Grass) for (let k = 0; k < 3; k++) px(ctx, sx + 13 - k * 4, sy + 1 + k * 2, GRASS[map.tint[i]]);
       }
@@ -304,27 +477,28 @@ export function bakeGround(map: TileMap) {
         const pR: Pt = [sx + TW, sy + TH / 2];
         if (!isFloor(x, y + 1)) {
           fillPoly(ctx, [pL, pB, [pB[0], pB[1] + thick], [pL[0], pL[1] + thick]], slabL);
-          line(ctx, pL[0], pL[1], pB[0], pB[1], tone(slabL, 0.25));
-          line(ctx, pL[0], pL[1] + thick, pB[0], pB[1] + thick, '#100a08');
+          line(ctx, pL[0], pL[1], pB[0], pB[1], cyber ? '#00a8c7' : tone(slabL, 0.25));
+          line(ctx, pL[0], pL[1] + thick, pB[0], pB[1] + thick, '#080b12');
         }
         if (!isFloor(x + 1, y)) {
           fillPoly(ctx, [pB, pR, [pR[0], pR[1] + thick], [pB[0], pB[1] + thick]], slabR);
-          line(ctx, pB[0], pB[1], pR[0], pR[1], tone(slabR, 0.2));
-          line(ctx, pB[0], pB[1] + thick, pR[0], pR[1] + thick, '#100a08');
+          line(ctx, pB[0], pB[1], pR[0], pR[1], cyber ? '#007a96' : tone(slabR, 0.2));
+          line(ctx, pB[0], pB[1] + thick, pR[0], pR[1] + thick, '#080b12');
         }
       }
     }
   return { img: c, ox };
 }
 
-/** Tuile d'eau animée : teinte profonde, berge ombrée, reflets scintillants et nénuphars occasionnels. */
+/** Tuile d'eau animée : étang médiéval ou bassin néon cyberpunk aux reflets cyan/magenta. */
 export function drawWater(ctx: Ctx, sx: number, sy: number, x: number, y: number, t: number, map: TileMap) {
   const landN = map.g(x, y - 1) !== Ground.Water, landW = map.g(x - 1, y) !== Ground.Water;
   const deep = !landN && !landW && map.g(x + 1, y) === Ground.Water && map.g(x, y + 1) === Ground.Water;
+  const cyber = isCyber();
   diamond((u, v) => {
-    let c = deep ? '#276da8' : '#327fc0';
-    if ((landN && u >= 16 && v <= (u - 16) / 2 + 2) || (landW && u < 16 && v <= (15 - u) / 2 + 2)) c = '#1d5285';
-    else if ((landN && u >= 16 && v <= (u - 16) / 2 + 3) || (landW && u < 16 && v <= (15 - u) / 2 + 3)) c = '#5ea5db';
+    let c = cyber ? (deep ? '#0e1730' : '#152242') : deep ? '#276da8' : '#327fc0';
+    if ((landN && u >= 16 && v <= (u - 16) / 2 + 2) || (landW && u < 16 && v <= (15 - u) / 2 + 2)) c = cyber ? '#090f22' : '#1d5285';
+    else if ((landN && u >= 16 && v <= (u - 16) / 2 + 3) || (landW && u < 16 && v <= (15 - u) / 2 + 3)) c = cyber ? '#279db8' : '#5ea5db';
     px(ctx, sx + u, sy + v, c);
   });
   const h = hash(`${x}:${y}`);
@@ -332,13 +506,20 @@ export function drawWater(ctx: Ctx, sx: number, sy: number, x: number, y: number
   const R = rng(hash(`${x},${y},${k % 6}`));
   for (let i = 0; i < 2; i++) {
     const u = 8 + Math.floor(R() * 16), v = 4 + Math.floor(R() * 8);
-    px(ctx, sx + u, sy + v, i === 0 ? '#93d1f7' : '#6cb4e8', 3, 1);
+    const col = cyber ? (i === 0 ? '#00e5ff' : '#ff2e93') : i === 0 ? '#93d1f7' : '#6cb4e8';
+    px(ctx, sx + u, sy + v, col, 3, 1);
   }
   if (h % 13 === 0 && !landN && !landW) {
     const lx = sx + 14 + (h % 5), ly = sy + 7 + (h % 3);
-    ellipse(ctx, lx, ly, 3, 1, '#3f8a42');
-    px(ctx, lx - 1, ly, '#67b553', 2, 1);
-    if (h % 26 === 0) px(ctx, lx, ly - 1, '#f7b5d0', 2, 1);
+    if (cyber) {
+      // Balise flottante lumineuse sur le bassin.
+      ellipse(ctx, lx, ly, 3, 1, '#2a3347');
+      px(ctx, lx - 1, ly - 1, h % 26 === 0 ? '#ff2e93' : '#00e5ff', 2, 1);
+    } else {
+      ellipse(ctx, lx, ly, 3, 1, '#3f8a42');
+      px(ctx, lx - 1, ly, '#67b553', 2, 1);
+      if (h % 26 === 0) px(ctx, lx, ly - 1, '#f7b5d0', 2, 1);
+    }
   }
 }
 
@@ -352,17 +533,80 @@ export function setWallTone(v: number) {
   wallTone = v;
 }
 
+/** Vide le cache de sprites (invoqué lors d'un changement de skin). */
+export function clearSpriteCache() {
+  sprites.clear();
+}
+
 export function objectSprite(o: WorldObject, map: TileMap): Sprite {
-  let key = `${o.kind}:${o.variant}:${o.door ?? ''}:${o.side ?? ''}`;
+  const theme = getTheme();
+  let key = `${theme}:${o.kind}:${o.variant}:${o.door ?? ''}:${o.side ?? ''}`;
   if (o.kind === 'wall') key += `:${wallTone}`;
   if (o.kind === 'fence') {
     const m = (map.isFence(o.x + 1, o.y) ? 1 : 0) | (map.isFence(o.x - 1, o.y) ? 2 : 0) | (map.isFence(o.x, o.y + 1) ? 4 : 0) | (map.isFence(o.x, o.y - 1) ? 8 : 0);
     key += `:${m}`;
-    if (!sprites.has(key)) sprites.set(key, fence(m));
+    if (!sprites.has(key)) sprites.set(key, theme === 'cyberpunk' ? cyberFence(m) : fence(m));
     return sprites.get(key)!;
   }
   let s = sprites.get(key);
   if (s) return s;
+
+  if (theme === 'cyberpunk') {
+    switch (o.kind) {
+      case 'tree': s = cyberTree(o.variant, false); break;
+      case 'apple': s = cyberTree(o.variant, true); break;
+      case 'pine': s = cyberPine(o.variant); break;
+      case 'bush': s = cyberBush(o.variant); break;
+      case 'rock': s = cyberRock(o.variant); break;
+      case 'house': s = cyberBuildingSprite('house', o.variant, o.door ?? 'y'); break;
+      case 'forge': s = cyberBuildingSprite('forge', o.variant, o.door ?? 'x'); break;
+      case 'library': s = cyberBuildingSprite('library', o.variant, o.door ?? 'y'); break;
+      case 'townhall': s = cyberBuildingSprite('townhall', o.variant, o.door ?? 'x'); break;
+      case 'warehouse': s = cyberBuildingSprite('warehouse', o.variant, o.door ?? 'x'); break;
+      case 'workspace': s = cyberBuildingSprite('workspace', o.variant, o.door ?? 'x'); break;
+      case 'home': s = cyberBuildingSprite('home', o.variant, o.door ?? 'y'); break;
+      case 'mailbox': s = cyberMailbox(o.variant); break;
+      case 'well': s = cyberFountain(); break;
+      case 'stall': s = cyberStall(o.variant); break;
+      case 'lamp': s = cyberLamp(); break;
+      case 'crop': s = cyberCrop(o.variant); break;
+      case 'bench': s = cyberBench(); break;
+      case 'sign': s = cyberSign(); break;
+      case 'wall': s = cyberInteriorWall(o.side ?? 'x', o.variant, wallTone); break;
+      case 'shelf': s = cyberShelf(o.variant); break;
+      case 'hearth': s = cyberHearth(); break;
+      case 'counter': s = cyberCounter(); break;
+      case 'desk': s = cyberDesk(o.variant); break;
+      case 'bed': s = cyberBed(o.variant); break;
+      case 'table': s = cyberTable(o.variant); break;
+      case 'plant': s = cyberPlant(o.variant); break;
+      case 'furnace': s = cyberFurnace(o.variant); break;
+      case 'anvil': s = cyberProp('anvil', o.variant); break;
+      case 'rack': s = cyberProp('rack', o.variant); break;
+      case 'orrery': s = cyberOrrery(); break;
+      case 'maptable': s = cyberMaptable(); break;
+      case 'dais': s = cyberDais(); break;
+      case 'barrel': s = cyberProp('barrel', o.variant); break;
+      case 'chest': s = cyberProp('chest', o.variant); break;
+      case 'chair': s = cyberChair(o.variant); break;
+      case 'brazier': s = cyberBrazier(o.variant); break;
+      case 'cauldron': s = cyberCauldron(o.variant); break;
+      case 'books': s = cyberProp('books', o.variant); break;
+      case 'barback': s = cyberBarback(o.variant); break;
+      case 'vault': s = cyberVault(); break;
+      case 'stool': s = cyberStool(o.variant); break;
+      case 'longtable': s = cyberLongtable(o.variant); break;
+      case 'barcounter': s = cyberBarcounter(o.variant); break;
+      case 'board': s = cyberStation('board', o.variant); break;
+      case 'crates': s = cyberStation('crates', o.variant); break;
+      case 'kanban': s = cyberStation('kanban', o.variant); break;
+      case 'workbench': s = cyberStation('workbench', o.variant); break;
+      case 'lectern': s = cyberStation('lectern', o.variant); break;
+    }
+    sprites.set(key, s!);
+    return s!;
+  }
+
   switch (o.kind) {
     case 'tree': s = tree(o.variant, false); break;
     case 'apple': s = tree(o.variant, true); break;
@@ -417,6 +661,214 @@ export function objectSprite(o: WorldObject, map: TileMap): Sprite {
   }
   sprites.set(key, s!);
   return s!;
+}
+
+// ------------------------------------------------------------------ Accessoires extérieurs Cyberpunk
+
+function cyberTree(variant: number, fruits: boolean): Sprite {
+  const [c, ctx] = canvas(38, 52);
+  const cx = 19, base = 44;
+  shadowAt(ctx, cx, base, 11, 5);
+  // Jardinière hexagonale métallique + liseré néon.
+  px(ctx, cx - 7, base - 6, '#2a3347', 14, 6);
+  px(ctx, cx - 7, base - 5, fruits ? '#39ff88' : variant % 2 ? '#ff2e93' : '#00e5ff', 14, 1);
+  px(ctx, cx - 2, base - 20, '#3a4257', 4, 14);
+  px(ctx, cx, base - 20, '#222838', 2, 14);
+  // Feuillage cyber-sakura (rose néon, cyan bio ou émeraude lumineux).
+  const pals = [
+    ['#155e63', '#1ea3a3', '#6df2eb'],
+    ['#6e1c52', '#c7388a', '#ff85cb'],
+    ['#1d5e48', '#2eb872', '#7ef5b4'],
+  ];
+  const [dark, mid, hi] = fruits ? pals[2] : pals[variant % pals.length];
+  disc(ctx, cx, base - 27, 12, dark);
+  disc(ctx, cx - 6, base - 24, 8, dark);
+  disc(ctx, cx + 6, base - 24, 8, dark);
+  disc(ctx, cx - 2, base - 29, 10, mid);
+  disc(ctx, cx + 4, base - 27, 7, mid);
+  disc(ctx, cx - 3, base - 33, 6, hi);
+  if (fruits) {
+    for (const [dx, dy] of [[-5, -24], [3, -29], [6, -22], [-1, -21]] as const) {
+      px(ctx, cx + dx, base + dy, '#ffaa2b', 2, 2);
+      px(ctx, cx + dx, base + dy, '#fff099', 1, 1);
+    }
+  }
+  outline(c, '#0a0d16');
+  return { img: c, ax: cx, ay: base };
+}
+
+function cyberPine(variant: number): Sprite {
+  const [c, ctx] = canvas(32, 54);
+  const cx = 16, base = 46;
+  const neon = variant % 2 ? '#00e5ff' : '#a855f7';
+  shadowAt(ctx, cx, base, 9, 4);
+  px(ctx, cx - 5, base - 6, '#2a3347', 10, 6);
+  px(ctx, cx - 2, base - 42, '#3d4863', 4, 36);
+  // Anneaux / ailettes holographiques en cône.
+  for (let i = 0; i < 4; i++) {
+    const w = 11 - i * 2, y = base - 12 - i * 8;
+    fillPoly(ctx, [[cx - w, y], [cx + w, y], [cx, y - 9]], '#1d2d42');
+    line(ctx, cx - w, y, cx + w, y, neon);
+  }
+  px(ctx, cx - 1, base - 46, '#ff2e93', 2, 3);
+  outline(c, '#0a0d16');
+  return { img: c, ax: cx, ay: base };
+}
+
+function cyberBush(variant: number): Sprite {
+  const [c, ctx] = canvas(26, 24);
+  const cx = 13, base = 18;
+  shadowAt(ctx, cx, base, 8, 3);
+  px(ctx, cx - 7, base - 5, '#2a3347', 14, 5);
+  px(ctx, cx - 7, base - 4, variant % 2 ? '#ff2e93' : '#00e5ff', 14, 1);
+  disc(ctx, cx, base - 8, 6, '#1c6e59');
+  disc(ctx, cx - 3, base - 9, 4, '#39ff88');
+  px(ctx, cx + 2, base - 10, variant % 2 ? '#ff85cb' : '#7af2ff', 2, 2);
+  outline(c, '#0a0d16');
+  return { img: c, ax: cx, ay: base };
+}
+
+function cyberRock(variant: number): Sprite {
+  const [c, ctx] = canvas(26, 24);
+  const cx = 13, base = 18;
+  shadowAt(ctx, cx, base, 8, 3);
+  // Boîtier transformateur électrique urbain avec voyants LED.
+  px(ctx, cx - 7, base - 11, '#323c52', 14, 11);
+  px(ctx, cx - 6, base - 10, '#465470', 12, 3);
+  px(ctx, cx - 5, base - 5, '#181d2b', 10, 4);
+  px(ctx, cx - 4, base - 4, variant % 2 ? '#ffaa2b' : '#00e5ff', 2, 2);
+  px(ctx, cx, base - 4, '#39ff88', 2, 2);
+  outline(c, '#0a0d16');
+  return { img: c, ax: cx, ay: base };
+}
+
+function cyberFountain(): Sprite {
+  // Monolithe & fontaine holographique au centre de la place !
+  const [c, ctx] = canvas(60, 62);
+  const cx = 30, base = 52;
+  shadowAt(ctx, cx, base, 22, 10);
+  ellipse(ctx, cx, base - 2, 21, 10, '#2a3347');
+  ellipse(ctx, cx, base - 5, 19, 9, '#3e4c69');
+  ellipse(ctx, cx, base - 6, 15, 7, '#0f2842');
+  ellipse(ctx, cx, base - 6, 11, 5, '#00e5ff');
+  // Pilier central + hologramme flottant cyan/rose.
+  px(ctx, cx - 5, base - 22, '#222b3d', 10, 16);
+  px(ctx, cx - 4, base - 20, '#00e5ff', 8, 2);
+  fillPoly(ctx, [[cx, base - 48], [cx + 9, base - 34], [cx, base - 22], [cx - 9, base - 34]], '#00e5ff');
+  fillPoly(ctx, [[cx, base - 44], [cx + 5, base - 34], [cx, base - 26], [cx - 5, base - 34]], '#b8fbff');
+  ellipse(ctx, cx, base - 34, 14, 4, '#ff2e93');
+  outline(c, '#0a0d16');
+  return { img: c, ax: cx, ay: base };
+}
+
+function cyberStall(variant: number): Sprite {
+  // Kiosque street-food ramen / cyber-tech néon !
+  const [c, ctx] = canvas(58, 48);
+  const ox = 20, oy = 30;
+  const neon = ['#ff2e93', '#00e5ff', '#ffaa2b', '#39ff88'][variant % 4];
+  shadowAt(ctx, ox + 9, oy + 10, 22, 9);
+  fillPoly(ctx, [[ox - 12, oy + 4], [ox + 20, oy + 20], [ox + 34, oy + 12], [ox + 2, oy - 4]], '#262f42');
+  fillPoly(ctx, [[ox - 12, oy - 4], [ox + 20, oy + 12], [ox + 20, oy + 20], [ox - 12, oy + 4]], '#1e2536');
+  line(ctx, ox - 10, oy + 1, ox + 18, oy + 15, neon);
+  // Poteaux & auvent lumineux.
+  px(ctx, ox - 11, oy - 22, '#5a6885', 2, 20);
+  px(ctx, ox + 19, oy - 6, '#5a6885', 2, 20);
+  px(ctx, ox + 32, oy - 13, '#46526b', 2, 20);
+  fillPoly(ctx, [[ox - 14, oy - 22], [ox + 22, oy - 4], [ox + 35, oy - 12], [ox - 1, oy - 29]], '#161b29');
+  line(ctx, ox - 14, oy - 22, ox + 22, oy - 4, neon);
+  line(ctx, ox - 13, oy - 23, ox + 23, oy - 5, '#ffffff');
+  // Bols / gadgets lumineux sur le comptoir.
+  for (let k = 0; k < 4; k++) {
+    px(ctx, ox - 4 + k * 7, oy + k * 3, k % 2 ? '#00e5ff' : '#ffaa2b', 4, 3);
+  }
+  outline(c, '#0a0d16');
+  return { img: c, ax: ox, ay: oy };
+}
+
+function cyberLamp(): Sprite {
+  const [c, ctx] = canvas(22, 46);
+  const cx = 11, base = 39;
+  shadowAt(ctx, cx, base, 6, 3);
+  px(ctx, cx - 2, base - 4, '#2a3347', 4, 4);
+  px(ctx, cx - 1, base - 34, '#4e5d7a', 2, 30);
+  px(ctx, cx - 1, base - 34, '#7082a3', 8, 2);
+  px(ctx, cx + 4, base - 32, '#00e5ff', 4, 7);
+  px(ctx, cx + 5, base - 31, '#ffffff', 2, 5);
+  outline(c, '#0a0d16');
+  return { img: c, ax: cx, ay: base };
+}
+
+function cyberFence(mask: number): Sprite {
+  const [c, ctx] = canvas(34, 28);
+  const cx = 17, base = 21;
+  px(ctx, cx - 2, base - 12, '#3a4661', 4, 12);
+  px(ctx, cx - 1, base - 13, '#00e5ff', 2, 2);
+  const rail = (dx: number, dy: number) => {
+    line(ctx, cx, base - 9, cx + dx, base - 9 + dy, '#00e5ff');
+    line(ctx, cx, base - 5, cx + dx, base - 5 + dy, '#ffaa2b');
+  };
+  if (mask & 1) rail(16, 8);
+  if (mask & 2) rail(-16, -8);
+  if (mask & 4) rail(-16, 8);
+  if (mask & 8) rail(16, -8);
+  outline(c, '#0a0d16');
+  return { img: c, ax: cx, ay: base };
+}
+
+function cyberCrop(variant: number): Sprite {
+  const [c, ctx] = canvas(24, 24);
+  const cx = 12, base = 18;
+  const col = ['#39ff88', '#00e5ff', '#ff2e93'][variant % 3];
+  px(ctx, cx - 6, base - 5, '#263345', 12, 5);
+  for (const dx of [-4, 0, 4]) {
+    px(ctx, cx + dx - 1, base - 13, '#1a3845', 3, 8);
+    px(ctx, cx + dx, base - 12, col, 1, 6);
+  }
+  outline(c, '#0a0d16');
+  return { img: c, ax: cx, ay: base };
+}
+
+function cyberBench(): Sprite {
+  const [c, ctx] = canvas(28, 22);
+  const cx = 14, base = 16;
+  shadowAt(ctx, cx, base, 9, 4);
+  px(ctx, cx - 8, base - 7, '#323d54', 16, 5);
+  px(ctx, cx - 8, base - 7, '#00e5ff', 16, 1);
+  px(ctx, cx - 7, base - 2, '#5a6885', 2, 3);
+  px(ctx, cx + 5, base - 2, '#5a6885', 2, 3);
+  outline(c, '#0a0d16');
+  return { img: c, ax: cx, ay: base };
+}
+
+function cyberSign(): Sprite {
+  const [c, ctx] = canvas(26, 36);
+  const cx = 13, base = 30;
+  shadowAt(ctx, cx, base, 6, 3);
+  px(ctx, cx - 1, base - 18, '#4e5d7a', 2, 18);
+  px(ctx, cx - 8, base - 28, '#102438', 16, 11);
+  px(ctx, cx - 8, base - 28, '#00e5ff', 16, 1);
+  px(ctx, cx - 8, base - 18, '#00e5ff', 16, 1);
+  px(ctx, cx - 6, base - 25, '#8cf8ff', 10, 2);
+  px(ctx, cx - 6, base - 21, '#ff2e93', 7, 2);
+  outline(c, '#0a0d16');
+  return { img: c, ax: cx, ay: base };
+}
+
+function cyberMailbox(variant: number): Sprite {
+  // Terminal de messagerie holographique !
+  const [c, ctx] = canvas(26, 38);
+  const cx = 13, base = 32;
+  const unread = variant > 0;
+  shadowAt(ctx, cx, base, 7, 3);
+  px(ctx, cx - 4, base - 6, '#2a3347', 8, 6);
+  px(ctx, cx - 3, base - 24, '#36435e', 6, 18);
+  px(ctx, cx - 2, base - 22, unread ? '#ffaa2b' : '#00e5ff', 4, 8);
+  if (unread) {
+    px(ctx, cx - 4, base - 31, '#ff2e93', 8, 5);
+    px(ctx, cx - 2, base - 29, '#ffffff', 4, 1);
+  }
+  outline(c, '#0a0d16');
+  return { img: c, ax: cx, ay: base };
 }
 
 function shadowAt(ctx: Ctx, cx: number, cy: number, rx: number, ry: number) {

@@ -1,7 +1,8 @@
 import { Ground, HALLS, HallMap, project, unproject, type TileMap, type WorldObject } from './map';
 import { canvas as makeCanvas, ellipse, type Ctx } from './pixel';
-import { bakeGround, drawWater, objectSprite, setWallTone } from './sprites';
+import { bakeGround, clearSpriteCache, drawWater, objectSprite, setWallTone } from './sprites';
 import type { Villager, Walker } from './entities';
+import { isCyber, themeOutside } from './theme';
 
 interface Drawable {
   minX: number;
@@ -88,6 +89,21 @@ export class Renderer {
     this.camX = this.camY = undefined;
   }
 
+  /** Reconstruit les caches visuels après un changement de skin, sans recentrer la caméra. */
+  invalidateTheme() {
+    clearSpriteCache();
+    this.baked.clear();
+    if (!this.map) return;
+    const map = this.map;
+    if (map.wallTone !== undefined) setWallTone(map.wallTone);
+    const water: Array<[number, number]> = [];
+    for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) if (map.ground[map.idx(x, y)] === Ground.Water) water.push([x, y]);
+    const b = { ...bakeGround(map), water };
+    this.baked.set(map, b);
+    this.ground = b;
+    this.water = b.water;
+  }
+
   autoScale() {
     const m = Math.min(innerWidth, innerHeight);
     return m < 520 ? 2 : m < 900 ? 3 : 4;
@@ -167,7 +183,8 @@ export class Renderer {
     ctx.globalAlpha = 1;
     ctx.imageSmoothingEnabled = false;
 
-    ctx.fillStyle = this.map.outside;
+    const cyber = isCyber();
+    ctx.fillStyle = themeOutside(this.map.outdoor, this.map.outside);
     ctx.fillRect(0, 0, pw, ph);
 
     // Sol précalculé : seule la fenêtre visible est recopiée, alignée à la grille de texels.
@@ -193,7 +210,7 @@ export class Renderer {
     // Objets et personnages visibles, triés en profondeur (coordonnées en pixels physiques).
     const items: Drawable[] = [];
     const night = this.map.outdoor ? s.night : 0;
-    const nightImg = night > 0.45;
+    const nightImg = cyber ? true : night > 0.45;
     for (const o of this.map.objects) {
       const spr = objectSprite(o, this.map);
       const [wx, wy] = this.wp(o.x, o.y);
@@ -221,7 +238,7 @@ export class Renderer {
           ctx.drawImage(frame, sx - 8 * tex, sy - (24 - bob) * tex, frame.width * tex, frame.height * tex);
           if (w === s.target) {
             const a = Math.floor(s.time * 3) % 2;
-            ctx.fillStyle = '#ffe36b';
+            ctx.fillStyle = cyber ? '#00e5ff' : '#ffe36b';
             ctx.fillRect(sx - 2 * tex, sy - (33 + a) * tex, 5 * tex, tex);
             ctx.fillRect(sx - tex, sy - (32 + a) * tex, 3 * tex, tex);
             ctx.fillRect(sx, sy - (31 + a) * tex, tex, tex);
@@ -231,10 +248,11 @@ export class Renderer {
     }
     for (const it of sortIso(items)) it.draw();
 
-    // Petites touches de vie : fumées de cheminées et étincelles de la forge.
+    // Petites touches de vie : fumées de cheminées / vapeurs industrielles et étincelles.
     if (this.map.outdoor) {
       for (const o of this.map.objects) {
         if (o.kind !== 'forge' && o.kind !== 'home' && !(o.kind === 'house' && o.variant % 2 === 0)) continue;
+        if (cyber && o.kind !== 'forge') continue;
         const [cx, cy] = o.kind === 'forge' ? this.wp(o.x + 0.72, o.y + 0.62) : this.wp(o.x + 2.35, o.y + 0.95);
         const sx = cx * tex - camPxX;
         const sy = (cy - (o.kind === 'forge' ? 68 : 57)) * tex - camPxY;
@@ -246,17 +264,16 @@ export class Renderer {
           const py0 = Math.round(sy - p * (o.kind === 'forge' ? 22 : 14) * tex);
           const sz = (p < 0.35 ? 2 : p < 0.7 ? 3 : 2) * tex;
           ctx.globalAlpha = (1 - p) * (o.kind === 'forge' ? 0.42 : 0.28);
-          ctx.fillStyle = o.kind === 'forge' ? '#b8b0a8' : '#e8e2d6';
+          ctx.fillStyle = cyber ? '#9ce8f5' : o.kind === 'forge' ? '#b8b0a8' : '#e8e2d6';
           ctx.fillRect(px0, py0, sz, sz);
         }
         if (o.kind === 'forge') {
-          // Petites étincelles orangées qui montent du haut-fourneau.
           ctx.globalAlpha = 0.85;
           for (let k = 0; k < 2; k++) {
             const p = (s.time * 1.1 + k * 0.5) % 1;
             const ex = Math.round(sx + Math.sin(s.time * 4 + k * 3) * 3 * tex);
             const ey = Math.round(sy - (1 + p * 12) * tex);
-            ctx.fillStyle = p < 0.5 ? '#ffe066' : '#ff7a20';
+            ctx.fillStyle = cyber ? (p < 0.5 ? '#00e5ff' : '#ffaa2b') : p < 0.5 ? '#ffe066' : '#ff7a20';
             ctx.fillRect(ex, ey, tex, tex);
           }
         }
@@ -274,50 +291,59 @@ export class Renderer {
       ctx.fillRect(gx - rr, gy - rr, rr * 2, rr * 2);
     };
 
-    // Nuit : teinte bleutée puis halos adaptés (forge ardente, bibliothèque arcanique, lanternes dorées).
-    if (night > 0.02) {
+    // Nuit (et ambiance néon permanente dans le Quartier Cyberpunk !).
+    const neonGlow = cyber && this.map.outdoor ? Math.max(night, 0.55) : night;
+    if (neonGlow > 0.02) {
       const n = night;
-      ctx.globalCompositeOperation = 'multiply';
-      const mix = (a: number, c: number) => Math.round(a + (c - a) * n);
-      ctx.fillStyle = `rgb(${mix(255, 64)}, ${mix(255, 76)}, ${mix(255, 148)})`;
-      ctx.fillRect(0, 0, pw, ph);
+      if (n > 0.02 || (cyber && this.map.outdoor)) {
+        const tintK = cyber ? Math.max(n, 0.28) : n;
+        ctx.globalCompositeOperation = 'multiply';
+        const mix = (a: number, c: number) => Math.round(a + (c - a) * tintK);
+        ctx.fillStyle = cyber
+          ? `rgb(${mix(255, 76)}, ${mix(255, 86)}, ${mix(255, 165)})`
+          : `rgb(${mix(255, 64)}, ${mix(255, 76)}, ${mix(255, 148)})`;
+        ctx.fillRect(0, 0, pw, ph);
+      }
       ctx.globalCompositeOperation = 'lighter';
       const flicker = 0.96 + Math.sin(s.time * 5.5) * 0.04;
       for (const o of this.map.objects) {
         if (o.kind === 'lamp') {
           const [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
-          glow(lx + 4, ly - 24, 36, '255, 200, 112', 0.44 * flicker * n);
+          glow(lx + 4, ly - 24, 36, cyber ? '0, 229, 255' : '255, 200, 112', 0.42 * flicker * neonGlow);
+        } else if (o.kind === 'well' && cyber) {
+          const [wx0, wy0] = this.wp(o.x + 1, o.y + 1);
+          glow(wx0, wy0 - 24, 54, '0, 229, 255', 0.42 * neonGlow);
+          glow(wx0, wy0 - 28, 32, '255, 46, 147', 0.28 * neonGlow);
         } else if (o.kind === 'forge') {
-          // Lueur de braise ardente dans la cour ouverte + sommet du haut-fourneau.
           const [fx0, fy0] = this.wp(o.x + 1.1, o.y + 2.5);
-          glow(fx0, fy0 - 4, 48, '255, 120, 42', 0.56 * flicker * n);
+          glow(fx0, fy0 - 4, 48, cyber ? '255, 140, 40' : '255, 120, 42', 0.52 * flicker * neonGlow);
           const [cx, cy] = this.wp(o.x + 0.7, o.y + 0.6);
-          glow(cx, cy - 64, 26, '255, 108, 36', 0.36 * flicker * n);
+          glow(cx, cy - 64, 26, cyber ? '255, 68, 56' : '255, 108, 36', 0.36 * flicker * neonGlow);
         } else if (o.kind === 'library') {
-          // Halo arcanique bleu-turquoise des vitraux et de la flèche-observatoire.
           const [lx, ly] = this.wp(o.x + 1.6, o.y + 3.0);
-          glow(lx, ly - 8, 46, '118, 224, 255', 0.44 * n);
-          const [tx, ty] = this.wp(o.x + 2.25, o.y + 0.55);
-          glow(tx, ty - 62, 32, '140, 232, 255', 0.38 * n);
+          glow(lx, ly - 8, 48, cyber ? '0, 229, 255' : '118, 224, 255', 0.46 * neonGlow);
+          const [tx, ty] = this.wp(o.x + 1.5, o.y + 1.4);
+          glow(tx, ty - 64, 34, '100, 240, 255', 0.4 * neonGlow);
         } else if (o.kind === 'townhall') {
           const [lx, ly] = this.wp(o.x + 2.7, o.y + 2.2);
-          glow(lx, ly - 8, 48, '255, 206, 118', 0.48 * n);
+          glow(lx, ly - 8, 48, cyber ? '255, 46, 147' : '255, 206, 118', 0.42 * neonGlow);
           const [tx, ty] = this.wp(o.x + 1.5, o.y + 1.5);
-          glow(tx, ty - 56, 30, '255, 224, 140', 0.36 * n);
+          glow(tx, ty - 56, 34, cyber ? '0, 229, 255' : '255, 224, 140', 0.38 * neonGlow);
         } else if (o.kind === 'workspace') {
           const [lx, ly] = this.wp(o.x + 2.2, o.y + 2.8);
-          glow(lx, ly - 8, 44, '255, 200, 110', 0.44 * n);
+          glow(lx, ly - 8, 48, cyber ? '255, 46, 147' : '255, 200, 110', 0.46 * neonGlow);
           const [cx, cy] = this.wp(o.x + 1.5, o.y + 1.5);
-          glow(cx, cy - 48, 26, '255, 218, 122', 0.38 * n);
+          glow(cx, cy - 42, 34, cyber ? '0, 229, 255' : '255, 218, 122', 0.4 * neonGlow);
         } else if (o.kind === 'home') {
           const [lx, ly] = this.wp(o.x + 1.5, o.y + 3.1);
-          glow(lx, ly - 6, 48, '255, 204, 112', 0.5 * n);
+          glow(lx, ly - 6, 48, cyber ? '46, 232, 200' : '255, 204, 112', 0.44 * neonGlow);
         } else if (o.kind === 'house' || o.kind in HALLS) {
           const [lx, ly] = this.wp(o.x + 1.9, o.y + 3.3);
-          glow(lx, ly - 5, 40, '255, 196, 110', 0.42 * n);
+          const cCol = ['255, 170, 43', '0, 229, 255', '57, 255, 136', '168, 85, 247', '255, 46, 147', '0, 229, 255', '255, 46, 147', '255, 77, 77'][o.variant % 8];
+          glow(lx, ly - 5, 40, cyber ? cCol : '255, 196, 110', 0.36 * neonGlow);
         }
       }
-      // Lucioles dorées autour de l'étang la nuit.
+      // Lucioles dorées (médiéval) ou particules de données cyan/rose autour du bassin (cyberpunk).
       if (this.map.outdoor && this.water.length) {
         for (let i = 0; i < 8; i++) {
           const [wx, wy] = this.wp(41 + Math.sin(s.time * 0.45 + i * 2.1) * 6, 42 + Math.cos(s.time * 0.38 + i * 1.7) * 5);
@@ -325,20 +351,23 @@ export class Renderer {
           const fy0 = Math.round((wy - 8 - Math.sin(s.time * 2 + i) * 3) * tex) - camPxY;
           if (fx0 < -tex || fy0 < -tex || fx0 >= pw || fy0 >= ph) continue;
           const pulse = 0.4 + 0.6 * Math.max(0, Math.sin(s.time * 2.6 + i * 1.9));
-          ctx.fillStyle = `rgba(218, 255, 140, ${pulse * n})`;
+          ctx.fillStyle = cyber
+            ? `rgba(${i % 2 ? '0, 229, 255' : '255, 46, 147'}, ${pulse * neonGlow})`
+            : `rgba(218, 255, 140, ${pulse * n})`;
           ctx.fillRect(fx0, fy0, tex, tex);
         }
       }
       ctx.globalCompositeOperation = 'source-over';
     }
 
-    // Ambiance intérieure : douce pénombre chaleureuse, lueurs des foyers/torches/braseros/fenêtres et particules !
+    // Ambiance intérieure : douce pénombre chaleureuse (médiéval) ou néon-tech (cyberpunk) !
     if (!this.map.outdoor) {
       const isLibrary = this.map.wallTone === 9;
       const isForge = this.map.wallTone === 8;
-      // Légère ambiance feutrée pour que les foyers, bougies, vitraux et braseros rayonnent vraiment.
       ctx.globalCompositeOperation = 'multiply';
-      ctx.fillStyle = isLibrary ? 'rgb(214, 222, 245)' : isForge ? 'rgb(218, 206, 200)' : 'rgb(236, 228, 218)';
+      ctx.fillStyle = cyber
+        ? 'rgb(206, 218, 242)'
+        : isLibrary ? 'rgb(214, 222, 245)' : isForge ? 'rgb(218, 206, 200)' : 'rgb(236, 228, 218)';
       ctx.fillRect(0, 0, pw, ph);
 
       ctx.globalCompositeOperation = 'lighter';
@@ -346,37 +375,40 @@ export class Renderer {
       for (const o of this.map.objects) {
         if (o.kind === 'furnace') {
           const [lx, ly] = this.wp(o.x + 1, o.y + 0.8);
-          glow(lx, ly - 10, 62, '255, 130, 48', 0.42 * fl);
+          glow(lx, ly - 10, 62, cyber && o.variant % 2 ? '0, 229, 255' : '255, 130, 48', 0.42 * fl);
         } else if (o.kind === 'hearth') {
           const [lx, ly] = this.wp(o.x + 1, o.y + 0.7);
           glow(lx, ly - 10, 52, '255, 165, 76', 0.34 * fl);
         } else if (o.kind === 'brazier') {
           const [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
-          if (o.variant % 2 === 1) glow(lx, ly - 22, 46, '112, 224, 255', 0.34 * (0.96 + Math.sin(s.time * 2.8) * 0.04));
+          if (cyber) glow(lx, ly - 22, 46, o.variant % 2 ? '0, 229, 255' : '255, 46, 147', 0.36 * fl);
+          else if (o.variant % 2 === 1) glow(lx, ly - 22, 46, '112, 224, 255', 0.34 * (0.96 + Math.sin(s.time * 2.8) * 0.04));
           else glow(lx, ly - 22, 46, '255, 162, 68', 0.34 * fl);
         } else if (o.kind === 'orrery') {
           const [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
-          glow(lx, ly - 24, 42, '124, 228, 255', 0.32 * (0.96 + Math.sin(s.time * 2.4) * 0.04));
+          glow(lx, ly - 24, 42, cyber ? '0, 229, 255' : '124, 228, 255', 0.34 * (0.96 + Math.sin(s.time * 2.4) * 0.04));
         } else if (o.kind === 'cauldron') {
           const [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
-          glow(lx, ly - 12, 30, o.variant % 2 ? '210, 130, 255' : '118, 235, 128', 0.24);
+          glow(lx, ly - 12, 30, o.variant % 2 ? '210, 130, 255' : '57, 255, 136', 0.28);
         } else if (o.kind === 'desk') {
           const [lx, ly] = this.wp(o.x + 0.5, o.y + 1.4);
-          glow(lx, ly - 16, 26, o.variant % 2 === 0 || o.variant === 3 ? '120, 214, 255' : '255, 208, 122', 0.22);
+          glow(lx, ly - 16, 28, cyber ? '0, 229, 255' : o.variant % 2 === 0 || o.variant === 3 ? '120, 214, 255' : '255, 208, 122', 0.26);
+        } else if (o.kind === 'barback' && cyber) {
+          const [lx, ly] = this.wp(o.x + 1, o.y + 0.5);
+          glow(lx, ly - 22, 44, o.variant % 2 ? '0, 229, 255' : '255, 46, 147', 0.3);
         } else if (o.kind === 'barcounter' && o.variant % 4 === 2) {
           const [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
-          glow(lx, ly - 16, 28, '255, 212, 120', 0.28 * fl);
+          glow(lx, ly - 16, 28, cyber ? '0, 229, 255' : '255, 212, 120', 0.28 * fl);
         } else if (o.kind === 'longtable' && o.variant === 0) {
           const [lx, ly] = this.wp(o.x + 1, o.y + 0.5);
-          glow(lx, ly - 16, 28, '255, 214, 126', 0.24 * fl);
+          glow(lx, ly - 16, 28, cyber ? '255, 46, 147' : '255, 214, 126', 0.24 * fl);
         } else if (o.kind === 'wall' && o.variant === 3) {
           const [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
-          glow(lx, ly - 28, 34, isLibrary ? '124, 222, 255' : '255, 186, 92', 0.28 * fl);
+          glow(lx, ly - 28, 34, cyber ? '0, 229, 255' : isLibrary ? '124, 222, 255' : '255, 186, 92', 0.28 * fl);
         } else if (o.kind === 'wall' && o.variant === 1) {
-          // Rayon de lumière douce tombant au sol devant chaque fenêtre !
           const [lx, ly] = o.side === 'x' ? this.wp(o.x + 0.5, o.y + 1.35) : this.wp(o.x + 1.35, o.y + 0.5);
-          const col = s.night > 0.5 ? '130, 175, 255' : isLibrary ? '155, 225, 255' : '255, 236, 182';
-          glow(lx, ly - 4, 34, col, s.night > 0.5 ? 0.14 : 0.2);
+          const col = cyber ? '100, 180, 255' : s.night > 0.5 ? '130, 175, 255' : isLibrary ? '155, 225, 255' : '255, 236, 182';
+          glow(lx, ly - 4, 34, col, cyber ? 0.16 : s.night > 0.5 ? 0.14 : 0.2);
         }
       }
 
@@ -508,10 +540,11 @@ export class Renderer {
 
   private bubble(x: number, y: number, text: string, alert = false) {
     const ctx = this.ctx;
+    const cyber = isCyber();
     ctx.font = '600 14px system-ui, sans-serif';
     const w = Math.round(Math.max(26, ctx.measureText(text).width + 14)), h = 22;
-    ctx.fillStyle = alert ? '#ffe08a' : '#fffaf0';
-    ctx.strokeStyle = '#3a2a1c';
+    ctx.fillStyle = cyber ? (alert ? '#3b1533' : '#12192b') : alert ? '#ffe08a' : '#fffaf0';
+    ctx.strokeStyle = cyber ? (alert ? '#ff2e93' : '#00e5ff') : '#3a2a1c';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(x - w / 2, y - h, w, h, 6);
@@ -521,7 +554,7 @@ export class Renderer {
     ctx.fill();
     ctx.stroke();
     ctx.fillRect(x - 3, y - 2, 6, 3);
-    ctx.fillStyle = '#3a2a1c';
+    ctx.fillStyle = cyber ? (alert ? '#ff9ad0' : '#d6f8ff') : '#3a2a1c';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, x, y - h / 2 + 1);
     ctx.textBaseline = 'bottom';
