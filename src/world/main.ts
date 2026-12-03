@@ -1,7 +1,7 @@
 import { Configuration, ConversationsApi, InboxApi, OrganizationsApi } from '@breign/client';
 import { BreignService, describeError } from '../breign/BreignService';
-import { breignConfig, CALLBACK_PATH, clearSession, isSignedIn, revokeLogin, sessionClientId, startLogin } from '../breign/oauth';
-import { adoptSharedOrg, loadSettings, saveSettings, type AppSettings } from '../settings';
+import { breignConfig, CALLBACK_PATH, isSignedIn, revokeLogin, startLogin } from '../breign/oauth';
+import { adoptSharedOrg, closeForeignSession, DEFAULT_API_URL, loadSettings, saveSettings, type AppSettings } from '../settings';
 import { Chat } from './chat';
 import { DEMO_AGENTS, DEMO_RESOURCES } from './demo';
 import { ActivityTracker } from './activity';
@@ -79,22 +79,20 @@ function renderTitle() {
   $('title-in').hidden = !signedIn;
   $('account-name').textContent = settings.account ? settings.account.email || settings.account.keyName : 'clé API personnelle';
   for (const k of ['oauthClientId', 'oauthClientSecret', 'oauthResource', 'apiKey'] as const) $<HTMLInputElement>(k).value = settings[k] ?? '';
+  $<HTMLInputElement>('apiUrl').value = settings.basePath === DEFAULT_API_URL ? '' : settings.basePath;
+  $<HTMLInputElement>('apiUrl').placeholder = `par défaut : ${DEFAULT_API_URL}`;
   const id = (settings.oauthClientId ?? '').trim();
   $('org-summary').textContent = id ? `client ${id.length > 12 ? `${id.slice(0, 12)}…` : id}` : 'à renseigner';
   $('org-callback').textContent = `${location.origin}${CALLBACK_PATH}`;
   $<HTMLDetailsElement>('org-box').open = !id && location.hostname !== '127.0.0.1';
 }
 
-/** Client OAuth saisi sur l'écran d'accueil ; un autre client = une autre organisation. */
+/** API et client OAuth saisis sur l'écran d'accueil ; un autre client = une autre organisation. */
 function readOrg() {
   const next = { ...settings };
   for (const k of ['oauthClientId', 'oauthClientSecret', 'oauthResource'] as const) next[k] = $<HTMLInputElement>(k).value.trim();
-  const session = sessionClientId();
-  if (session && session !== (next.oauthClientId || 'breign-cli')) {
-    clearSession();
-    if (next.account?.kind === 'oidc') next.account = undefined;
-  }
-  settings = next;
+  next.basePath = $<HTMLInputElement>('apiUrl').value.trim().replace(/\/$/, '') || DEFAULT_API_URL;
+  settings = closeForeignSession(next);
   saveSettings(settings);
 }
 
@@ -110,10 +108,11 @@ async function login() {
 
 $('login').addEventListener('click', () => void login());
 
-/** Lien `/world?clientId=…&resource=…` : la configuration de l'organisation, sans le secret. */
+/** Lien `/world?apiUrl=…&clientId=…&resource=…` : la configuration de l'organisation, sans le secret. */
 $('share-org').addEventListener('click', () => {
   readOrg();
   const url = new URL('/world', location.origin);
+  if (settings.basePath !== DEFAULT_API_URL) url.searchParams.set('apiUrl', settings.basePath);
   if (settings.oauthClientId) url.searchParams.set('clientId', settings.oauthClientId);
   if (settings.oauthResource) url.searchParams.set('resource', settings.oauthResource);
   const done = (ok: boolean) => (ok ? status('Lien de partage copié.', true) : prompt('Lien de partage', url.toString()));

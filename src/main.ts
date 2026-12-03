@@ -8,15 +8,13 @@ import { BreignService, describeError, type BreignSettings } from './breign/Brei
 import { Conversation, type ConversationState } from './conversation/Conversation';
 import { MeetingSession, type MeetingLine, type MeetingSource } from './conversation/Meeting';
 import type { MeetingUio } from '@breign/client';
-import { adoptSharedOrg, loadSettings, saveSettings, type AppSettings } from './settings';
+import { adoptSharedOrg, closeForeignSession, loadSettings, saveSettings, type AppSettings } from './settings';
 import {
   CALLBACK_PATH,
-  clearSession,
   completeLogin,
   credentialTag,
   isSignedIn,
   revokeLogin,
-  sessionClientId,
   startLogin,
 } from './breign/oauth';
 import { parseActions } from './actions/parse';
@@ -615,13 +613,8 @@ dialog.addEventListener('close', () => {
   const next = readForm();
   // Une clé changée à la main n'est plus celle du compte connecté.
   if (next.apiKey !== settings.apiKey) next.account = undefined;
-  // Autre client OAuth = autre organisation : la session ouverte avec l'ancien ne vaut plus.
-  const session = sessionClientId();
-  if (session && session !== (next.oauthClientId || 'breign-cli')) {
-    clearSession();
-    if (next.account?.kind === 'oidc') next.account = undefined;
-  }
-  settings = next;
+  // Autre client OAuth (autre organisation) ou autre API : la session ouverte ne vaut plus.
+  settings = closeForeignSession(next);
   saveSettings(settings);
   renderAccount();
   void applySettings();

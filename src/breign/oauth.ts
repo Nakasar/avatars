@@ -369,6 +369,12 @@ export function sessionClientId(): string | null {
   return loadSession()?.clientId ?? null;
 }
 
+/** URL de l'API de la session ouverte, ou `null`. */
+export function sessionBasePath() {
+  const b = loadSession()?.basePath;
+  return b ? apiBase(b) : null;
+}
+
 export function clearSession() {
   try {
     localStorage.removeItem(SESSION_KEY);
