@@ -1,10 +1,10 @@
-import type { VillageMap } from './map';
+import type { TileMap } from './map';
 
 /**
  * Plus court chemin A* sur la grille (8 directions, sans couper les coins des obstacles).
  * Renvoie les cases à traverser, départ exclu, ou `null` si la destination est inaccessible.
  */
-export function findPath(map: VillageMap, from: [number, number], to: [number, number], maxNodes = 6000): Array<[number, number]> | null {
+export function findPath(map: TileMap, from: [number, number], to: [number, number], maxNodes = 6000): Array<[number, number]> | null {
   const [sx, sy] = from, [tx, ty] = to;
   if (map.isBlocked(tx, ty)) return null;
   if (sx === tx && sy === ty) return [];

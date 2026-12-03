@@ -22,6 +22,10 @@ export enum Ground {
   Water,
   Sand,
   Soil,
+  /** Intérieurs : parquet, tapis, paillasson de sortie. */
+  Floor,
+  Rug,
+  Mat,
 }
 
 export type ObjectKind =
@@ -37,7 +41,16 @@ export type ObjectKind =
   | 'lamp'
   | 'crop'
   | 'bench'
-  | 'sign';
+  | 'sign'
+  // Intérieurs
+  | 'wall'
+  | 'bed'
+  | 'desk'
+  | 'shelf'
+  | 'table'
+  | 'plant'
+  | 'hearth'
+  | 'counter';
 
 export interface WorldObject {
   kind: ObjectKind;
@@ -50,6 +63,8 @@ export interface WorldObject {
   variant: number;
   /** Maison : face de la porte (`y` : face avant gauche, `x` : face avant droite). */
   door?: 'x' | 'y';
+  /** Mur d'intérieur : le long de l'axe x (fond droit) ou y (fond gauche). */
+  side?: 'x' | 'y';
 }
 
 export interface House extends WorldObject {
@@ -65,7 +80,13 @@ export interface Spot {
   face?: [number, number];
 }
 
-export type Activity = 'well' | 'market' | 'field' | 'pond' | 'plaza' | 'orchard' | 'home' | 'stroll';
+export type Activity =
+  | 'well' | 'market' | 'field' | 'pond' | 'plaza' | 'orchard' | 'home' | 'stroll'
+  // Chez soi
+  | 'desk' | 'books' | 'coffee' | 'hearth' | 'leave';
+
+export const OUTDOOR: Activity[] = ['well', 'market', 'field', 'pond', 'plaza', 'orchard', 'home', 'stroll'];
+export const INDOOR: Activity[] = ['desk', 'books', 'coffee', 'hearth'];
 
 export const ACTIVITY_LABEL: Record<Activity, string> = {
   well: 'puise de l’eau au puits',
@@ -76,30 +97,35 @@ export const ACTIVITY_LABEL: Record<Activity, string> = {
   orchard: 'cueille des pommes',
   home: 'rentre chez soi',
   stroll: 'se promène',
+  desk: 'travaille à son bureau',
+  books: 'consulte la bibliothèque',
+  coffee: 'se sert un café',
+  hearth: 'se réchauffe au coin du feu',
+  leave: 'sort de chez soi',
 };
 
-export class VillageMap {
-  readonly w = 60;
-  readonly h = 60;
+/** Carte en tuiles : le village, ou l'intérieur d'une maison. */
+export class TileMap {
   readonly ground: Ground[];
   /** Variante visuelle par case (teinte de l'herbe…). */
   readonly tint: number[];
   /** Décor au sol, sans gêne (fleurs, touffes). 0 : rien. */
   readonly decor: number[];
   readonly objects: WorldObject[] = [];
-  readonly houses: House[] = [];
   readonly blocked: Uint8Array;
-  readonly spots: Record<Activity, Spot[]>;
-  readonly spawn: [number, number] = [30.5, 34.5];
+  readonly spots: Partial<Record<Activity, Spot[]>> = {};
+  spawn: [number, number] = [0.5, 0.5];
+  /** Couleur au-delà de la carte. */
+  outside = '#2a4f2c';
+  /** Les intérieurs ne s'assombrissent pas la nuit. */
+  outdoor = true;
 
-  constructor(seed = 7) {
-    const n = this.w * this.h;
-    this.ground = new Array(n).fill(Ground.Grass);
+  constructor(readonly w: number, readonly h: number, base: Ground) {
+    const n = w * h;
+    this.ground = new Array(n).fill(base);
     this.tint = new Array(n).fill(0);
     this.decor = new Array(n).fill(0);
     this.blocked = new Uint8Array(n);
-    this.spots = { well: [], market: [], field: [], pond: [], plaza: [], orchard: [], home: [], stroll: [] };
-    this.build(seed);
   }
 
   inside(x: number, y: number) {
@@ -115,14 +141,14 @@ export class VillageMap {
     return !this.inside(x, y) || this.blocked[this.idx(x, y)] === 1;
   }
   /** Case occupée par un objet (marchable ou non). */
-  private occupied = new Set<number>();
-  private free(x: number, y: number, margin = 0) {
+  protected occupied = new Set<number>();
+  protected free(x: number, y: number, margin = 0) {
     for (let j = y - margin; j <= y + margin; j++)
       for (let i = x - margin; i <= x + margin; i++) if (!this.inside(i, j) || this.occupied.has(this.idx(i, j))) return false;
     return true;
   }
 
-  private put(o: WorldObject) {
+  protected put(o: WorldObject) {
     this.objects.push(o);
     for (let j = o.y; j < o.y + o.h; j++)
       for (let i = o.x; i < o.x + o.w; i++) {
@@ -133,8 +159,27 @@ export class VillageMap {
     return o;
   }
 
-  private setG(x: number, y: number, g: Ground) {
+  protected setG(x: number, y: number, g: Ground) {
     if (this.inside(x, y)) this.ground[this.idx(x, y)] = g;
+  }
+
+  protected spot(a: Activity, ...s: Spot[]) {
+    (this.spots[a] ??= []).push(...s);
+  }
+
+  /** Clôture voisine (pour relier les poteaux). */
+  isFence(x: number, y: number) {
+    return this.objects.some((o) => o.kind === 'fence' && o.x === x && o.y === y);
+  }
+}
+
+export class VillageMap extends TileMap {
+  readonly houses: House[] = [];
+
+  constructor(seed = 7) {
+    super(60, 60, Ground.Grass);
+    this.spawn = [30.5, 34.5];
+    this.build(seed);
   }
 
   private build(seed: number) {
@@ -178,7 +223,7 @@ export class VillageMap {
       for (let x = field.x0; x <= field.x1; x++) {
         if (x % 2 === 0) {
           this.put({ kind: 'crop', x, y, w: 1, h: 1, blocking: false, variant: Math.floor(y / 3) % 3 });
-          this.spots.field.push({ x, y, face: [x + 1, y] });
+          this.spot('field', { x, y, face: [x + 1, y] });
         }
       }
 
@@ -200,21 +245,21 @@ export class VillageMap {
     // Puits au centre de la place, étals du marché aux coins.
     this.put({ kind: 'well', x: 29, y: 29, w: 2, h: 2, blocking: true, variant: 0 });
     for (const [x, y] of [[28, 28], [31, 28], [28, 31], [31, 31], [29, 31], [30, 28]] as const)
-      this.spots.well.push({ x, y, face: [29.9, 29.9] });
+      this.spot('well', { x, y, face: [29.9, 29.9] });
     const stalls: Array<[number, number]> = [[26, 26], [32, 26], [26, 32], [32, 32]];
     stalls.forEach(([x, y], i) => {
       this.put({ kind: 'stall', x, y, w: 2, h: 1, blocking: true, variant: i });
-      this.spots.market.push({ x, y: y + 1, face: [x + 0.5, y] }, { x: x + 1, y: y + 1, face: [x + 1.5, y] });
+      this.spot('market', { x, y: y + 1, face: [x + 0.5, y] }, { x: x + 1, y: y + 1, face: [x + 1.5, y] });
     });
     for (let y = 25; y <= 34; y++)
-      for (let x = 25; x <= 34; x++) if (this.g(x, y) === Ground.Plaza && !this.occupied.has(this.idx(x, y))) this.spots.plaza.push({ x, y });
+      for (let x = 25; x <= 34; x++) if (this.g(x, y) === Ground.Plaza && !this.occupied.has(this.idx(x, y))) this.spot('plaza', { x, y });
 
     // Verger au nord-est.
     for (let y = 8; y <= 16; y += 2)
       for (let x = 34; x <= 46; x += 3) {
         const ox = x + (y % 4 === 0 ? 1 : 0);
         this.put({ kind: 'apple', x: ox, y, w: 1, h: 1, blocking: true, variant: Math.floor(R() * 3) });
-        this.spots.orchard.push({ x: ox, y: y + 1, face: [ox + 0.5, y + 0.5] });
+        this.spot('orchard', { x: ox, y: y + 1, face: [ox + 0.5, y + 0.5] });
       }
 
     // Bancs et panneau.
@@ -225,7 +270,7 @@ export class VillageMap {
       for (let x = 35; x < 52; x++) {
         if (this.g(x, y) !== Ground.Sand || this.occupied.has(this.idx(x, y))) continue;
         const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([dx, dy]) => this.g(x + dx, y + dy) === Ground.Water);
-        if (nb) this.spots.pond.push({ x, y, face: [x + 0.5 + nb[0], y + 0.5 + nb[1]] });
+        if (nb) this.spot('pond', { x, y, face: [x + 0.5 + nb[0], y + 0.5 + nb[1]] });
       }
 
     // Lampadaires aux abords de la place et le long des routes.
@@ -262,7 +307,7 @@ export class VillageMap {
     // Promenade : n'importe quel chemin dégagé.
     for (let y = 6; y < 54; y++)
       for (let x = 6; x < 54; x++)
-        if (this.g(x, y) === Ground.Path && !this.isBlocked(x, y) && (x + y) % 3 === 0) this.spots.stroll.push({ x, y });
+        if (this.g(x, y) === Ground.Path && !this.isBlocked(x, y) && (x + y) % 3 === 0) this.spot('stroll', { x, y });
   }
 
   private nearGround(x: number, y: number, r: number, kinds: Ground[]) {
@@ -281,9 +326,48 @@ export class VillageMap {
     // Garde dégagée la case devant la porte.
     this.occupied.add(this.idx(...doorTile));
   }
+}
 
-  /** Clôture voisine (pour relier les poteaux). */
-  isFence(x: number, y: number) {
-    return this.objects.some((o) => o.kind === 'fence' && o.x === x && o.y === y);
+/**
+ * Intérieur d'une maison : une pièce vue en coupe (murs du fond seulement, comme une maison
+ * de poupée), avec un bureau, une bibliothèque, un coin café, une cheminée et un lit.
+ * On y entre par la porte de la maison ; le paillasson ramène dehors.
+ */
+export class InteriorMap extends TileMap {
+  /** Paillasson : on y apparaît en entrant, on sort en y revenant. */
+  readonly exit: [number, number];
+
+  /** Sur le paillasson (trois cases devant la sortie). */
+  isExit(x: number, y: number) {
+    return y === this.exit[1] && Math.abs(x - this.exit[0]) <= 1;
+  }
+
+  constructor(readonly house: House) {
+    super(9, 8, Ground.Floor);
+    this.outside = '#1c140e';
+    this.outdoor = false;
+    const v = house.variant;
+    this.exit = [4, this.h - 1];
+    this.spawn = [this.exit[0] + 0.5, this.exit[1] + 0.3];
+    for (let x = this.exit[0] - 1; x <= this.exit[0] + 1; x++) this.setG(x, this.exit[1], Ground.Mat);
+    for (let y = 3; y <= 5; y++) for (let x = 3; x <= 5; x++) this.setG(x, y, Ground.Rug);
+    this.tint.fill(v % 4);
+    // Murs du fond : le long de x (fond droit) et de y (fond gauche).
+    for (let x = 0; x < this.w; x++) this.objects.push({ kind: 'wall', x, y: -0.25, w: 1, h: 0.25, blocking: false, variant: x === 2 || x === 6 ? 1 : x === 4 ? 2 : 0, side: 'x' });
+    for (let y = 0; y < this.h; y++) this.objects.push({ kind: 'wall', x: -0.25, y, w: 0.25, h: 1, blocking: false, variant: y === 2 ? 1 : 0, side: 'y' });
+    // Mobilier, contre les murs.
+    this.put({ kind: 'shelf', x: 1, y: 0, w: 2, h: 1, blocking: true, variant: v });
+    this.put({ kind: 'hearth', x: 4, y: 0, w: 2, h: 1, blocking: true, variant: v });
+    this.put({ kind: 'counter', x: 7, y: 0, w: 2, h: 1, blocking: true, variant: v });
+    this.put({ kind: 'desk', x: 0, y: 3, w: 1, h: 2, blocking: true, variant: v });
+    this.put({ kind: 'bed', x: 0, y: 6, w: 1, h: 2, blocking: true, variant: v });
+    this.put({ kind: 'table', x: 7, y: 4, w: 1, h: 1, blocking: true, variant: v });
+    this.put({ kind: 'plant', x: 8, y: 7, w: 1, h: 1, blocking: true, variant: v });
+    this.put({ kind: 'plant', x: 0, y: 1, w: 1, h: 1, blocking: true, variant: v + 1 });
+    this.spot('desk', { x: 1, y: 3, face: [0.5, 3.5] }, { x: 1, y: 4, face: [0.5, 4.5] });
+    this.spot('books', { x: 1, y: 1, face: [1.5, 0.5] }, { x: 2, y: 1, face: [2.5, 0.5] });
+    this.spot('hearth', { x: 4, y: 1, face: [4.5, 0.5] }, { x: 5, y: 1, face: [5.5, 0.5] }, { x: 4, y: 3 }, { x: 5, y: 4 });
+    this.spot('coffee', { x: 7, y: 1, face: [7.5, 0.5] }, { x: 8, y: 1, face: [8.5, 0.5] }, { x: 7, y: 3, face: [7.5, 4.5] }, { x: 6, y: 4, face: [7.5, 4.5] });
+    this.spot('leave', { x: this.exit[0], y: this.exit[1] });
   }
 }

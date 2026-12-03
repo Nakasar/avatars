@@ -1,4 +1,4 @@
-import { Ground, TH, TW, type VillageMap, type WorldObject } from './map';
+import { Ground, TH, TW, type TileMap, type WorldObject } from './map';
 import { canvas, disc, ellipse, fillPoly, hash, line, mirror, outline, px, rng, shade, type Ctx, type Pt } from './pixel';
 
 /**
@@ -25,12 +25,14 @@ function diamond(fn: (x: number, y: number) => void) {
   }
 }
 
+const FLOORS = ['#b07d4a', '#9c6b3e', '#c08f5a', '#a57446'];
 const GRASS = ['#6aa84f', '#71af54', '#66a44b'];
 
 function groundTile(g: Ground, tint: number, seed: number) {
   const [c, ctx] = canvas(TW, TH);
   const R = rng(seed);
   const base =
+    g === Ground.Floor ? FLOORS[tint % FLOORS.length] : g === Ground.Rug ? '#a8473f' : g === Ground.Mat ? '#7a5a3a' :
     g === Ground.Grass ? GRASS[tint] : g === Ground.Path ? '#c9a46b' : g === Ground.Plaza ? '#b9b1a1' : g === Ground.Sand ? '#e4d095' : g === Ground.Soil ? '#8b5b37' : '#3d8fd6';
   diamond((x, y) => px(ctx, x, y, base));
   if (g === Ground.Grass) {
@@ -52,6 +54,25 @@ function groundTile(g: Ground, tint: number, seed: number) {
       if (u === 0 || v === 0) px(ctx, x, y, '#968e7f');
       else if ((u === 1 || v === 1) && R() < 0.6) px(ctx, x, y, '#cbc4b5');
       else if (R() < 0.04) px(ctx, x, y, '#a8a090');
+    });
+  } else if (g === Ground.Floor) {
+    // Parquet : lames parallèles à l'axe x, joints décalés.
+    diamond((x, y) => {
+      const u = (x - 2 * y + 64) % 8, lane = Math.floor((x - 2 * y + 64) / 8);
+      if (u === 0) px(ctx, x, y, shade(base, -0.22));
+      else if ((x + 2 * y + lane * 11) % 24 === 0) px(ctx, x, y, shade(base, -0.15));
+      else if (u === 1) px(ctx, x, y, shade(base, 0.1));
+      else if (R() < 0.04) px(ctx, x, y, shade(base, -0.07));
+    });
+  } else if (g === Ground.Rug) {
+    diamond((x, y) => {
+      const edge = Math.min(y, TH - 1 - y, Math.abs(x - TW / 2) <= 2 * y ? 99 : 0);
+      if ((x + 2 * y) % 8 < 2 || (x - 2 * y + 64) % 8 < 2) px(ctx, x, y, '#c9a24a');
+      else if (edge < 1) px(ctx, x, y, '#7a2f2a');
+    });
+  } else if (g === Ground.Mat) {
+    diamond((x, y) => {
+      if ((x + 2 * y) % 4 < 2) px(ctx, x, y, '#9a7a4a');
     });
   } else if (g === Ground.Soil) {
     // Sillons parallèles à l'axe x.
@@ -84,7 +105,7 @@ function drawDecor(ctx: Ctx, cx: number, cy: number, kind: number, R: () => numb
  * Sol complet du village dans un seul canevas (dessiné une fois). L'eau est redessinée à
  * chaque image pour ses reflets ; on renvoie aussi le décalage de l'origine du monde.
  */
-export function bakeGround(map: VillageMap) {
+export function bakeGround(map: TileMap) {
   const width = (map.w + map.h) * (TW / 2);
   const height = (map.w + map.h) * (TH / 2) + 4;
   const [c, ctx] = canvas(width, height);
@@ -112,7 +133,7 @@ export function bakeGround(map: VillageMap) {
 }
 
 /** Tuile d'eau animée : base, berge ombrée côté terre, reflets qui dérivent. */
-export function drawWater(ctx: Ctx, sx: number, sy: number, x: number, y: number, t: number, map: VillageMap) {
+export function drawWater(ctx: Ctx, sx: number, sy: number, x: number, y: number, t: number, map: TileMap) {
   const landN = map.g(x, y - 1) !== Ground.Water, landW = map.g(x - 1, y) !== Ground.Water;
   diamond((u, v) => {
     let c = '#3d8fd6';
@@ -131,8 +152,8 @@ export function drawWater(ctx: Ctx, sx: number, sy: number, x: number, y: number
 
 const sprites = new Map<string, Sprite>();
 
-export function objectSprite(o: WorldObject, map: VillageMap): Sprite {
-  let key = `${o.kind}:${o.variant}:${o.door ?? ''}`;
+export function objectSprite(o: WorldObject, map: TileMap): Sprite {
+  let key = `${o.kind}:${o.variant}:${o.door ?? ''}:${o.side ?? ''}`;
   if (o.kind === 'fence') {
     const m = (map.isFence(o.x + 1, o.y) ? 1 : 0) | (map.isFence(o.x - 1, o.y) ? 2 : 0) | (map.isFence(o.x, o.y + 1) ? 4 : 0) | (map.isFence(o.x, o.y - 1) ? 8 : 0);
     key += `:${m}`;
@@ -154,6 +175,14 @@ export function objectSprite(o: WorldObject, map: VillageMap): Sprite {
     case 'crop': s = crop(o.variant); break;
     case 'bench': s = bench(); break;
     case 'sign': s = sign(); break;
+    case 'wall': s = wall(o.side ?? 'x', o.variant); break;
+    case 'shelf': s = shelf(o.variant); break;
+    case 'hearth': s = hearth(); break;
+    case 'counter': s = counter(); break;
+    case 'desk': s = desk(); break;
+    case 'bed': s = bed(o.variant); break;
+    case 'table': s = table(); break;
+    case 'plant': s = plant(o.variant); break;
   }
   sprites.set(key, s!);
   return s!;
@@ -463,6 +492,171 @@ function sign(): Sprite {
   px(ctx, cx - 9, base - 26, '#b07d45', 18, 9);
   px(ctx, cx - 9, base - 18, '#7a5430', 18, 1);
   for (let i = 0; i < 3; i++) px(ctx, cx - 6, base - 24 + i * 2, '#5a371f', 6 + (i % 2) * 5, 1);
+  outline(c, '#2b1d16');
+  return { img: c, ax: cx, ay: base - TH / 2 };
+}
+
+// ------------------------------------------------------------------ Intérieurs
+
+/** Parallélépipède : dessus, face avant gauche (+y) et face avant droite (+x). */
+function cube(ctx: Ctx, P: (x: number, y: number, z?: number) => Pt, x0: number, y0: number, x1: number, y1: number, z0: number, z1: number, c: string) {
+  fillPoly(ctx, [P(x0, y1, z0), P(x1, y1, z0), P(x1, y1, z1), P(x0, y1, z1)], shade(c, -0.08));
+  fillPoly(ctx, [P(x1, y0, z0), P(x1, y1, z0), P(x1, y1, z1), P(x1, y0, z1)], shade(c, -0.25));
+  fillPoly(ctx, [P(x0, y0, z1), P(x1, y0, z1), P(x1, y1, z1), P(x0, y1, z1)], shade(c, 0.1));
+}
+
+const WALLPAPERS = ['#e8d6b0', '#c9d8c0', '#d8c4d8', '#c6d3e3', '#ead2b8', '#d6dcc0', '#e3c9b8', '#cbd0e6'];
+const WALL_H = 46;
+
+function wall(side: 'x' | 'y', variant: number): Sprite {
+  const ox = side === 'x' ? 6 : 22, oy = WALL_H + 4;
+  const [c, ctx] = canvas(28, WALL_H + 22);
+  const P = proj(ox, oy);
+  const color = WALLPAPERS[wallTone % WALLPAPERS.length];
+  // Q(t, z) : point de la face visible, t le long du mur (0 → 1).
+  const Q = (t: number, z: number): Pt => (side === 'x' ? P(t, 0.25, z) : P(0.25, t, z));
+  const face = side === 'x' ? color : shade(color, -0.12);
+  fillPoly(ctx, [Q(0, 0), Q(1, 0), Q(1, WALL_H), Q(0, WALL_H)], face);
+  // Rayures du papier peint.
+  for (let t = 0.125; t < 1; t += 0.25) line(ctx, ...Q(t, 14), ...Q(t, WALL_H - 1), shade(face, -0.06));
+  // Lambris et plinthe.
+  fillPoly(ctx, [Q(0, 0), Q(1, 0), Q(1, 13), Q(0, 13)], shade('#8a5a36', side === 'x' ? 0 : -0.12));
+  line(ctx, ...Q(0, 13), ...Q(1, 13), '#c08f5a');
+  line(ctx, ...Q(0.5, 1), ...Q(0.5, 12), shade('#8a5a36', -0.2));
+  // Haut du mur (épaisseur).
+  const T = (a: number, b: number): Pt => (side === 'x' ? P(a, b, WALL_H) : P(b, a, WALL_H));
+  fillPoly(ctx, [T(0, 0), T(1, 0), T(1, 0.25), T(0, 0.25)], '#5a3a22');
+  if (variant === 1) {
+    // Fenêtre.
+    fillPoly(ctx, [Q(0.18, 20), Q(0.82, 20), Q(0.82, 39), Q(0.18, 39)], '#f3ead5');
+    fillPoly(ctx, [Q(0.24, 22), Q(0.76, 22), Q(0.76, 37), Q(0.24, 37)], '#8fc3e8');
+    line(ctx, ...Q(0.5, 22), ...Q(0.5, 37), '#f3ead5');
+    line(ctx, ...Q(0.24, 29.5), ...Q(0.76, 29.5), '#f3ead5');
+    px(ctx, ...Q(0.3, 34), '#d7ecf8');
+  } else if (variant === 2) {
+    // Tableau.
+    fillPoly(ctx, [Q(0.2, 28), Q(0.8, 28), Q(0.8, 41), Q(0.2, 41)], '#8a5a2b');
+    fillPoly(ctx, [Q(0.26, 30), Q(0.74, 30), Q(0.74, 39), Q(0.26, 39)], '#7fb0d0');
+    fillPoly(ctx, [Q(0.26, 30), Q(0.74, 30), Q(0.6, 35), Q(0.4, 33)], '#5f9a4a');
+    px(ctx, ...Q(0.62, 37), '#f2d35a', 2, 1);
+  }
+  return { img: c, ax: ox, ay: oy };
+}
+
+/** Teinte des murs de l'intérieur affiché (une maison = une teinte). */
+let wallTone = 0;
+export function setWallTone(v: number) {
+  if (v === wallTone) return;
+  wallTone = v;
+  for (const k of [...sprites.keys()]) if (k.startsWith('wall:')) sprites.delete(k);
+}
+
+function shelf(variant: number): Sprite {
+  const ox = 18, oy = 50;
+  const [c, ctx] = canvas(60, oy + 28);
+  const P = proj(ox, oy);
+  cube(ctx, P, 0.05, 0.02, 1.95, 0.5, 0, 42, '#7a4e2d');
+  const R = rng(variant * 13 + 5);
+  const books = ['#a8473f', '#3f6fa8', '#5b8c3a', '#d9a441', '#8a4f8f', '#e9e4d4', '#4f7a7a'];
+  for (const z of [3, 15, 27]) {
+    line(ctx, ...P(0.08, 0.5, z), ...P(1.92, 0.5, z), '#4a2c18');
+    let t = 0.12;
+    while (t < 1.85) {
+      const w = 0.05 + R() * 0.06, h = 7 + Math.floor(R() * 4);
+      const col = books[Math.floor(R() * books.length)];
+      fillPoly(ctx, [P(t, 0.5, z + 1), P(t + w, 0.5, z + 1), P(t + w, 0.5, z + h), P(t, 0.5, z + h)], col);
+      t += w + 0.015 + (R() < 0.1 ? 0.12 : 0);
+    }
+  }
+  outline(c, '#2b1d16');
+  return { img: c, ax: ox, ay: oy };
+}
+
+function hearth(): Sprite {
+  const ox = 18, oy = 52;
+  const [c, ctx] = canvas(60, oy + 28);
+  const P = proj(ox, oy);
+  cube(ctx, P, 0.45, 0.02, 1.55, 0.35, 24, 48, '#9a8f80');
+  cube(ctx, P, 0.1, 0.02, 1.9, 0.55, 0, 24, '#a59d8f');
+  for (let z = 6; z < 24; z += 6) line(ctx, ...P(0.1, 0.55, z), ...P(1.9, 0.55, z), '#8a8174');
+  cube(ctx, P, 0.02, 0.02, 1.98, 0.62, 22, 25, '#7a4e2d');
+  fillPoly(ctx, [P(0.55, 0.55, 1), P(1.45, 0.55, 1), P(1.45, 0.55, 14), P(1.2, 0.55, 17), P(0.8, 0.55, 17), P(0.55, 0.55, 14)], '#2a1a12');
+  // Flammes.
+  for (const [t, h, col] of [[0.8, 9, '#e0582a'], [1.0, 12, '#f29a2e'], [1.2, 8, '#e0582a'], [1.0, 6, '#ffe08a']] as const)
+    fillPoly(ctx, [P(t - 0.12, 0.55, 2), P(t + 0.12, 0.55, 2), P(t, 0.55, 2 + h)], col);
+  outline(c, '#2b1d16');
+  return { img: c, ax: ox, ay: oy };
+}
+
+function counter(): Sprite {
+  const ox = 18, oy = 40;
+  const [c, ctx] = canvas(60, oy + 28);
+  const P = proj(ox, oy);
+  cube(ctx, P, 0.05, 0.02, 1.95, 0.6, 0, 16, '#9a6a3d');
+  fillPoly(ctx, [P(0.05, 0.02, 16), P(1.95, 0.02, 16), P(1.95, 0.6, 16), P(0.05, 0.6, 16)], '#d8d0c0');
+  line(ctx, ...P(1, 0.6, 2), ...P(1, 0.6, 14), '#7a5130');
+  cube(ctx, P, 0.3, 0.1, 0.75, 0.45, 16, 30, '#3b3b44');
+  px(ctx, ...P(0.5, 0.45, 22), '#e05a3a', 2, 1);
+  for (const t of [1.2, 1.5]) {
+    const [x, y] = P(t, 0.32, 17);
+    px(ctx, x - 1, y - 4, '#f3ead5', 3, 4);
+  }
+  outline(c, '#2b1d16');
+  return { img: c, ax: ox, ay: oy };
+}
+
+function desk(): Sprite {
+  const ox = 34, oy = 34;
+  const [c, ctx] = canvas(52, oy + 44);
+  const P = proj(ox, oy);
+  for (const [x, y] of [[0.12, 0.15], [0.68, 0.15], [0.12, 1.85], [0.68, 1.85]] as const) line(ctx, ...P(x, y, 0), ...P(x, y, 13), '#5a371f');
+  cube(ctx, P, 0.08, 0.08, 0.75, 1.92, 13, 16, '#b07d45');
+  cube(ctx, P, 0.15, 0.55, 0.22, 1.45, 16, 31, '#2e2e36');
+  fillPoly(ctx, [P(0.22, 0.6, 18), P(0.22, 1.4, 18), P(0.22, 1.4, 30), P(0.22, 0.6, 30)], '#4f8fc0');
+  for (let z = 21; z < 29; z += 3) line(ctx, ...P(0.22, 0.7, z), ...P(0.22, 1.1 + (z % 2) * 0.15, z), '#c6e2f5');
+  cube(ctx, P, 0.4, 0.7, 0.55, 1.3, 16, 17, '#d8d0c0');
+  outline(c, '#2b1d16');
+  return { img: c, ax: ox, ay: oy };
+}
+
+function bed(variant: number): Sprite {
+  const ox = 34, oy = 26;
+  const [c, ctx] = canvas(52, oy + 40);
+  const P = proj(ox, oy);
+  const quilt = ['#a8473f', '#3f6fa8', '#5b8c3a', '#8a4f8f', '#c77a2e'][variant % 5];
+  cube(ctx, P, 0.05, 0.0, 0.95, 0.14, 0, 22, '#7a4e2d');
+  cube(ctx, P, 0.05, 0.14, 0.95, 1.95, 0, 9, '#8a5a36');
+  cube(ctx, P, 0.1, 0.2, 0.9, 0.6, 9, 13, '#f3ead5');
+  cube(ctx, P, 0.06, 0.62, 0.94, 1.95, 9, 12, quilt);
+  for (let k = 1; k < 4; k++) line(ctx, ...P(0.06, 0.62 + k * 0.33, 12), ...P(0.94, 0.62 + k * 0.33, 12), shade(quilt, -0.2));
+  outline(c, '#2b1d16');
+  return { img: c, ax: ox, ay: oy };
+}
+
+function table(): Sprite {
+  const [c, ctx] = canvas(32, 34);
+  const ax = 16, ay = 18;
+  const cx = ax, cy = ay + TH / 2;
+  shadowAt(ctx, cx, cy, 10, 4);
+  px(ctx, cx - 1, cy - 14, '#5a371f', 3, 14);
+  ellipse(ctx, cx, cy - 15, 11, 5, '#9a6a3d');
+  ellipse(ctx, cx, cy - 16, 11, 5, '#b98a55');
+  px(ctx, cx + 2, cy - 21, '#f3ead5', 3, 4);
+  px(ctx, cx - 5, cy - 18, '#e0a530', 3, 2);
+  outline(c, '#2b1d16');
+  return { img: c, ax, ay };
+}
+
+function plant(variant: number): Sprite {
+  const [c, ctx] = canvas(24, 34);
+  const cx = 12, base = 28;
+  const P = proj(cx, base - TH / 2);
+  cube(ctx, P, 0.3, 0.3, 0.7, 0.7, 0, 8, '#b5643a');
+  const g = variant % 2 ? ['#2f6e3a', '#4a9450'] : ['#3a7a36', '#62ad4c'];
+  disc(ctx, cx, base - 16, 6, g[0]);
+  disc(ctx, cx - 4, base - 13, 4, g[0]);
+  disc(ctx, cx + 4, base - 13, 4, g[0]);
+  disc(ctx, cx - 1, base - 18, 3, g[1]);
   outline(c, '#2b1d16');
   return { img: c, ax: cx, ay: base - TH / 2 };
 }

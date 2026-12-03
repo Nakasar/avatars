@@ -1,3 +1,4 @@
+import type { ChatSessionSummaryUio } from '@breign/client';
 import type { AgentInfo, Villager } from './entities';
 
 /**
@@ -12,6 +13,23 @@ export const DEMO_AGENTS: AgentInfo[] = [
   { id: 'demo-ines', name: 'Inès', role: 'Marchande (démo)' },
   { id: 'demo-tao', name: 'Tao', role: 'Facteur (démo)' },
 ];
+
+/** Fils fictifs : une conversation principale et un autre fil, pour montrer le sélecteur. */
+export function demoSessions(v: Villager): ChatSessionSummaryUio[] {
+  const now = Date.now();
+  return [
+    {
+      id: `${v.agent.id}:main`, agentId: v.agent.id, title: 'Conversation principale', createdAt: new Date(now - 864e5 * 9).toISOString(),
+      lastMessageAt: new Date(now - 36e5 * 3).toISOString(), unreadCount: 0, isGenerating: false, isMain: true, pendingHumanRequests: 0,
+      lastMessagePreview: { role: 'ASSISTANT', content: `Bonjour, je suis ${v.agent.name} (villageois de démonstration). Connectez-vous à Breign pour retrouver ici vos vraies conversations avec vos agents.` },
+    },
+    {
+      id: `${v.agent.id}:hebdo`, agentId: v.agent.id, title: 'Point hebdo', createdAt: new Date(now - 864e5 * 4).toISOString(),
+      lastMessageAt: new Date(now - 864e5 * 2).toISOString(), unreadCount: 0, isGenerating: false, isMain: false, pendingHumanRequests: 0,
+      lastMessagePreview: { role: 'ASSISTANT', content: 'Un autre fil de discussion (démo) : chaque fil garde son propre historique.' },
+    },
+  ];
+}
 
 const LINES = [
   'Je ne suis qu’un villageois de démonstration : connectez-vous à Breign pour parler aux vrais agents de votre organisation.',
