@@ -1,7 +1,7 @@
 import { Configuration, ConversationsApi, InboxApi, OrganizationsApi } from '@breign/client';
 import { BreignService, describeError } from '../breign/BreignService';
 import { breignConfig, CALLBACK_PATH, clearSession, isSignedIn, revokeLogin, sessionClientId, startLogin } from '../breign/oauth';
-import { loadSettings, saveSettings, type AppSettings } from '../settings';
+import { adoptSharedOrg, loadSettings, saveSettings, type AppSettings } from '../settings';
 import { Chat } from './chat';
 import { DEMO_AGENTS, DEMO_RESOURCES } from './demo';
 import { ActivityTracker } from './activity';
@@ -20,7 +20,7 @@ import { charSheet, lookFromId } from './sprites';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-let settings: AppSettings = loadSettings();
+let settings: AppSettings = adoptSharedOrg(loadSettings());
 const village = new VillageMap();
 /** Un intérieur par maison, sur sa propre carte. */
 const interiors = village.houses.map((h) => new InteriorMap(h));
@@ -109,6 +109,16 @@ async function login() {
 }
 
 $('login').addEventListener('click', () => void login());
+
+/** Lien `/world?clientId=…&resource=…` : la configuration de l'organisation, sans le secret. */
+$('share-org').addEventListener('click', () => {
+  readOrg();
+  const url = new URL('/world', location.origin);
+  if (settings.oauthClientId) url.searchParams.set('clientId', settings.oauthClientId);
+  if (settings.oauthResource) url.searchParams.set('resource', settings.oauthResource);
+  const done = (ok: boolean) => (ok ? status('Lien de partage copié.', true) : prompt('Lien de partage', url.toString()));
+  navigator.clipboard?.writeText(url.toString()).then(() => done(true), () => done(false)) ?? done(false);
+});
 $('use-key').addEventListener('click', () => {
   const key = $<HTMLInputElement>('apiKey').value.trim();
   if (!key) return;
