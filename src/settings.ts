@@ -1,5 +1,5 @@
 import type { BreignSettings } from './breign/BreignService';
-import { clearSession, sessionClientId, type BreignAccount, type OAuthSettings } from './breign/oauth';
+import { clearSession, sessionBasePath, sessionClientId, type BreignAccount, type OAuthSettings } from './breign/oauth';
 import type { Appearance } from './avatar/Character';
 import { isOrbColor, type OrbColor } from './orb/colors';
 
@@ -27,14 +27,17 @@ const VERSION = 2;
 
 /**
  * Réglages : valeurs par défaut (variables VITE_*), puis celles enregistrées dans ce navigateur,
- * puis les paramètres d'URL (`?agent=…&app=…&lang=…&model=…&look=orb&color=violet&clientId=…&resource=…`),
+ * puis les paramètres d'URL (`?agent=…&app=…&lang=…&model=…&look=orb&color=violet&apiUrl=…&clientId=…&resource=…`),
  * qui l'emportent. La clé API et le secret OAuth ne sont jamais lus depuis l'URL, pour éviter qu'ils
  * ne fuient dans un lien partagé.
  */
+/** URL de l'API par défaut : le relais `/breign-api` (proxy vers https://api.breign.eu). */
+export const DEFAULT_API_URL: string = import.meta.env.VITE_BREIGN_API_URL || '/breign-api';
+
 export function loadSettings(): AppSettings {
   const env = import.meta.env;
   const defaults: AppSettings = {
-    basePath: env.VITE_BREIGN_API_URL || '/breign-api',
+    basePath: DEFAULT_API_URL,
     apiKey: env.VITE_BREIGN_API_KEY || '',
     agentId: env.VITE_BREIGN_AGENT_ID || '',
     appId: env.VITE_BREIGN_APP_ID || '',
@@ -68,6 +71,7 @@ export function loadSettings(): AppSettings {
   if (q.get('look') === 'orb' || q.get('look') === 'human') fromUrl.appearance = q.get('look') as Appearance;
   if (isOrbColor(q.get('color'))) fromUrl.orbColor = q.get('color') as OrbColor;
   // Organisation partagée par lien (`?clientId=…&resource=…`) ; jamais le secret.
+  if (q.get('apiUrl')) fromUrl.basePath = q.get('apiUrl')!.trim().replace(/\/$/, '');
   if (q.get('clientId')) fromUrl.oauthClientId = q.get('clientId')!.trim();
   if (q.get('resource')) fromUrl.oauthResource = q.get('resource')!.trim();
   if (q.get('meetingVoice') === 'on' || q.get('meetingVoice') === 'off') fromUrl.meetingVoice = q.get('meetingVoice') as 'on' | 'off';
@@ -90,22 +94,33 @@ export function saveSettings(s: AppSettings) {
 }
 
 /**
- * Lien partagé `?clientId=…&resource=…` : la configuration de l'organisation est enregistrée dans
+ * Lien partagé `?apiUrl=…&clientId=…&resource=…` : la configuration de l'organisation est enregistrée dans
  * ce navigateur (elle survit au retour de connexion), puis retirée de la barre d'adresse pour que
  * les réglages modifiés ensuite l'emportent. Une session ouverte avec un autre client est fermée.
  * Renvoie les réglages à jour.
  */
 export function adoptSharedOrg(s: AppSettings): AppSettings {
   const q = new URLSearchParams(location.search);
-  if (!q.has('clientId') && !q.has('resource')) return s;
-  const session = sessionClientId();
-  if (session && session !== (s.oauthClientId || 'breign-cli')) {
-    clearSession();
-    if (s.account?.kind === 'oidc') s = { ...s, account: undefined };
-  }
+  if (!q.has('clientId') && !q.has('resource') && !q.has('apiUrl')) return s;
+  s = closeForeignSession(s);
   saveSettings(s);
   q.delete('clientId');
   q.delete('resource');
+  q.delete('apiUrl');
   history.replaceState(history.state, '', `${location.pathname}${q.size ? `?${q}` : ''}${location.hash}`);
   return s;
+}
+
+/**
+ * Une session ouverte avec un autre client OAuth (autre organisation) ou une autre API ne vaut plus
+ * pour ces réglages : elle est fermée. Renvoie les réglages, sans le compte de cette session.
+ */
+export function closeForeignSession(s: AppSettings): AppSettings {
+  const client = sessionClientId();
+  const base = sessionBasePath();
+  const otherClient = client !== null && client !== (s.oauthClientId || 'breign-cli');
+  const otherApi = base !== null && base !== s.basePath.replace(/\/$/, '');
+  if (!otherClient && !otherApi) return s;
+  clearSession();
+  return s.account?.kind === 'oidc' ? { ...s, account: undefined } : s;
 }
