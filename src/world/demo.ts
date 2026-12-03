@@ -1,4 +1,4 @@
-import type { ChatSessionSummaryUio } from '@breign/client';
+import type { ChatSessionSummaryUio, HumanRequestSummaryUio, ToolCallResultRequestUio, ToolCallUio } from '@breign/client';
 import type { AgentInfo, Villager } from './entities';
 import type { AgentAtWorkUio, ArtifactLibraryItemUio, AutomationSummaryUio, InboxItemUio, ProjectSummaryUio } from '@breign/client';
 import type { OrgResources } from './resources';
@@ -40,9 +40,24 @@ const LINES = [
   'Vous avez vu l’étang au sud-est ? On y pêche de drôles de poissons.',
 ];
 
-export async function demoReply(v: Villager, _text: string, update: (t: string) => void, onTools?: (all: string[]) => void) {
+/** Combien de fois on a écrit à chaque villageois : la démo montre une carte différente à chaque fois. */
+const asked = new Map<string, number>();
+
+/**
+ * Réponse fictive : quelques appels d'outils l'un après l'autre, puis, au premier message un
+ * questionnaire (`ask_user`), au deuxième une demande d'autorisation, comme le ferait un agent.
+ */
+export async function demoReply(
+  v: Villager,
+  _text: string,
+  update: (t: string) => void,
+  onTools?: (all: string[]) => void,
+  ask?: (call: ToolCallUio) => Promise<ToolCallResultRequestUio>,
+) {
+  const n = asked.get(v.agent.id) ?? 0;
+  asked.set(v.agent.id, n + 1);
   const i = (v.agent.id.length + Math.floor(Math.random() * LINES.length)) % LINES.length;
-  const line = LINES[i];
+  let line = LINES[i];
   // Quelques appels d'outils fictifs, l'un après l'autre, pour montrer le suivi en direct.
   const calls = [
     ...DEMO_RESOURCES.tools.filter((t) => t.agents.includes(v.agent.id)).map((t) => `mcp__${t.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]+/g, '_')}__lire`),
@@ -54,12 +69,84 @@ export async function demoReply(v: Villager, _text: string, update: (t: string) 
     onTools?.([...used]);
     await sleep(900);
   }
+  if (ask && n === 0) {
+    used.push('ask_user');
+    onTools?.([...used]);
+    const r = await ask(DEMO_QUESTIONS(v));
+    const a = r.answers?.[0];
+    line = r.status === 'refused' || !a
+      ? 'Pas de souci, je choisis pour vous : on commence par le plus simple. (démo)'
+      : `Entendu : « ${[...a.selected, ...(a.other ? [a.other] : [])].join(', ')} ». Je m’y mets ! (démo)`;
+  } else if (ask && n === 1) {
+    used.push('mcp_tool_approval');
+    onTools?.([...used]);
+    const r = await ask(DEMO_APPROVAL(v));
+    if (r.status === 'completed') {
+      used.push('mcp__agenda_du_village__ajouter_evenement');
+      onTools?.([...used]);
+      await sleep(900);
+      line = `C’est noté dans l’agenda du village${r.approvalScope === 'agentUser' ? ', et je ne vous redemanderai plus' : ''}. (démo)`;
+    } else line = 'Très bien, je n’ajoute rien à l’agenda. (démo)';
+  }
   await sleep(600);
   for (let k = 1; k <= line.length; k += 3) {
     update(line.slice(0, k));
     await sleep(18);
   }
   update(line);
+}
+
+const DEMO_QUESTIONS = (v: Villager): ToolCallUio => ({
+  callId: `demo-ask-${v.agent.id}-${Date.now()}`,
+  tool: 'ask_user',
+  status: 'pending',
+  arguments: {
+    questions: [
+      {
+        header: 'Suite',
+        question: 'Que voulez-vous faire ensuite ?',
+        multiSelect: false,
+        options: [
+          { label: 'Préparer la fête', description: 'Je liste ce qu’il reste à faire pour la Saint-Jean.' },
+          { label: 'Faire le point', description: 'Un résumé de la semaine au village.' },
+          { label: 'Rien pour l’instant', description: 'On en reparle plus tard.' },
+        ],
+      },
+    ],
+  },
+});
+
+const DEMO_APPROVAL = (v: Villager): ToolCallUio => ({
+  callId: `demo-approve-${v.agent.id}-${Date.now()}`,
+  tool: 'mcp_tool_approval',
+  status: 'pending',
+  arguments: {
+    server: 'demo-tool-agenda',
+    serverName: 'Agenda du village',
+    tool: 'ajouter_evenement',
+    arguments: { titre: 'Marché de nuit', date: '2026-12-12', lieu: 'Place du village' },
+  },
+});
+
+/** Une question posée depuis une tâche (Octave, sur l'affiche de la fête). */
+export function demoHumanRequests(v: Villager): HumanRequestSummaryUio[] {
+  if (v.agent.id !== 'demo-octave' || answeredDemo) return [];
+  return [
+    {
+      callId: 'demo-hr-affiche',
+      agentId: v.agent.id,
+      humanConversationId: `${v.agent.id}:main`,
+      taskConversationId: 'demo-task',
+      taskMessageId: 'demo-task-msg',
+      question: 'Préférez-vous une affiche bleue ou rouge pour la fête ?',
+      options: ['Bleue', 'Rouge'],
+      requestedBy: { label: 'FETE-3 · Dessiner l’affiche' },
+    },
+  ];
+}
+let answeredDemo = false;
+export function answerDemoHumanRequest() {
+  answeredDemo = true;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

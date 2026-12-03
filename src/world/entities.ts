@@ -123,6 +123,8 @@ export class Villager extends Walker {
   emote?: { text: string; until: number; live?: boolean };
   /** Réponse en cours de génération dans cette page : bulle « … ». */
   thinking = false;
+  /** Une question ou une demande d'autorisation de l'agent attend une réponse dans le chat. */
+  waiting = false;
   status: AgentStatus = { unread: 0, generating: false, pending: 0 };
   /** Rappelé auprès du joueur depuis la liste des agents. */
   onArrive?: () => void;

@@ -3,10 +3,16 @@ import {
   AppApi,
   AppStatusUio,
   Configuration,
+  ConversationsApi,
   MeetingsApi,
   PromptsApi,
   ResponseError,
   type AgentUio,
+  type ChatMessageUio,
+  type HumanRequestAnswerUio,
+  type HumanRequestSummaryUio,
+  type ToolCallResultRequestUio,
+  type ToolCallUio,
   type MeetingSegmentUio,
   type MeetingSessionResponseUio,
   type MeetingUio,
@@ -37,7 +43,15 @@ export interface ReplyProgress {
   done: boolean;
   /** Outils appelés jusqu'ici dans cette réponse, dans l'ordre, puis celui en cours. */
   tools?: string[];
+  /** Outil en cours d'appel, s'il y en a un. */
+  current?: string;
 }
+
+/**
+ * Appels d'outils qui attendent l'utilisateur (questionnaire `ask_user`, demande d'autorisation…) :
+ * le tour de l'agent reste suspendu jusqu'à ce qu'on poste leur résultat.
+ */
+export type OnWaiting = (calls: ToolCallUio[], conversationId: string, messageId: string) => void;
 
 /** Noms des outils d'un statut de message : ceux déjà utilisés, puis celui en cours d'appel. */
 export function toolNames(st: { toolsUsed?: Array<{ name: string }>; toolCall?: { name: string } }): string[] {
@@ -61,7 +75,10 @@ export class BreignService {
   private agents: AgentApi;
   private apps: AppApi;
   private meetings: MeetingsApi;
+  private conversations: ConversationsApi;
   conversationId?: string;
+  /** Dernier message de réponse suivi. */
+  messageId?: string;
   /** Conversation menée par l'application (réponses reçues sur la web socket). */
   appConversationId?: string;
   private authSecret?: Promise<string>;
@@ -73,6 +90,7 @@ export class BreignService {
     this.agents = new AgentApi(config);
     this.apps = new AppApi(config);
     this.meetings = new MeetingsApi(config);
+    this.conversations = new ConversationsApi(config);
   }
 
   get configured() {
@@ -213,6 +231,7 @@ export class BreignService {
     onProgress: (p: ReplyProgress) => void,
     signal?: AbortSignal,
     onActions?: (actions: NativeAction[]) => void,
+    onWaiting?: OnWaiting,
   ): Promise<string> {
     const { agentId, lang } = this.settings;
     const res = this.conversationId
@@ -223,6 +242,7 @@ export class BreignService {
         )
       : await this.prompts.createPrompt(agentId, { message, lang, stream: true }, true);
     this.conversationId = res.conversationId;
+    this.messageId = res.messageId;
 
     // Réponse synchrone (serveur sans mode asynchrone) : le texte est déjà là.
     if (res.text) {
@@ -230,8 +250,27 @@ export class BreignService {
       if (onActions) void this.fetchActions(res.conversationId, res.messageId, signal).then(onActions);
       return res.text;
     }
+    return this.follow(res.conversationId, res.messageId, onProgress, signal, onActions, onWaiting);
+  }
 
+  /**
+   * Suit la génération d'un message de réponse jusqu'à sa fin. Quand elle marque une pause, on
+   * regarde si le tour attend l'utilisateur (`onWaiting`) : questionnaire, autorisation d'outil.
+   */
+  async follow(
+    conversationId: string,
+    messageId: string,
+    onProgress: (p: ReplyProgress) => void,
+    signal?: AbortSignal,
+    onActions?: (actions: NativeAction[]) => void,
+    onWaiting?: OnWaiting,
+  ): Promise<string> {
+    const res = { conversationId, messageId };
+    this.conversationId = conversationId;
+    this.messageId = messageId;
     let last = '';
+    let lastCheck = 0;
+    let waiting = '';
     let lastTools = 0;
     let delay = 250;
     for (;;) {
@@ -244,11 +283,22 @@ export class BreignService {
       if (text !== last || done || tools.length !== lastTools) {
         last = text;
         lastTools = tools.length;
-        onProgress({ text, status: st.status, done, tools });
+        onProgress({ text, status: st.status, done, tools, current: st.toolCall?.name });
         delay = 250;
       } else {
         delay = Math.min(delay * 1.4, 1200);
       }
+      // La réponse ne bouge plus : attend-elle quelque chose de l'utilisateur ?
+      if (onWaiting && !done && delay >= 600 && Date.now() - lastCheck > 1500) {
+        lastCheck = Date.now();
+        const calls = await this.pendingCalls(res.conversationId, res.messageId).catch(() => undefined);
+        const key = calls?.map((c) => c.callId).join(',');
+        if (calls && key !== waiting) {
+          waiting = key!;
+          onWaiting(calls, res.conversationId, res.messageId);
+        }
+      }
+      if (done && waiting) onWaiting?.([], res.conversationId, res.messageId);
       if (st.status === 'failed') {
         throw new Error(st.error?.message ?? 'La génération de la réponse a échoué.');
       }
@@ -260,6 +310,31 @@ export class BreignService {
         return text;
       }
     }
+  }
+
+  /** Appels d'outils d'un message qui attendent encore un résultat du client. */
+  async pendingCalls(conversationId: string, messageId: string): Promise<ToolCallUio[]> {
+    const res = await this.conversations.listMessageToolCalls(conversationId, messageId, true);
+    return res.toolCalls.filter((c) => c.status === 'pending');
+  }
+
+  /** Répond à un appel d'outil suspendu : le tour de l'agent reprend. */
+  async submitCall(conversationId: string, messageId: string, callId: string, result: ToolCallResultRequestUio) {
+    return this.conversations.submitMessageToolCallResult(conversationId, messageId, callId, result);
+  }
+
+  /** Questions posées par les agents depuis leurs tâches (outil `Human_ask`), en attente. */
+  async pendingHumanRequests(organizationId: string): Promise<HumanRequestSummaryUio[]> {
+    return this.conversations.listPendingHumanRequests(organizationId);
+  }
+
+  async answerHumanRequest(callId: string, answer: HumanRequestAnswerUio) {
+    return this.conversations.answerHumanRequest(callId, answer);
+  }
+
+  /** Un message complet (outils appelés, autorisations, questionnaires…). */
+  async getMessage(conversationId: string, messageId: string): Promise<ChatMessageUio> {
+    return this.prompts.getMessageById(conversationId, messageId);
   }
 
   /**
