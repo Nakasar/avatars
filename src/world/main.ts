@@ -819,6 +819,25 @@ $('roster-search').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') $('roster').hidden = true;
   if (e.key === 'Enter') ($('roster-list').querySelector('button') as HTMLButtonElement | null)?.click();
 });
+// Petit écran : les boutons de droite passent dans un menu.
+function closeMenu() {
+  $('hud-menu').classList.remove('open');
+  $('menu-btn').setAttribute('aria-expanded', 'false');
+}
+$('menu-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const open = $('hud-menu').classList.toggle('open');
+  $('menu-btn').setAttribute('aria-expanded', String(open));
+});
+$('hud-menu').addEventListener('click', (e) => {
+  if ((e.target as HTMLElement).closest('button, a')) closeMenu();
+});
+addEventListener('pointerdown', (e) => {
+  if (!(e.target as HTMLElement).closest('#hud-menu, #menu-btn')) closeMenu();
+});
+// Au toucher, l'invite en bas de l'écran fait l'action (parler, entrer, ouvrir…).
+$('prompt').addEventListener('click', () => interact());
+
 $('help-btn').addEventListener('click', () => {
   $('help').hidden = !$('help').hidden;
   $('roster').hidden = true;

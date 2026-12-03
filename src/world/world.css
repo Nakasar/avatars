@@ -21,6 +21,11 @@ html, body {
   color: var(--ink);
 }
 
+/* Pas de surbrillance ni de sélection au toucher (le « flash bleu » des navigateurs mobiles). */
+html, body, button, a, canvas { -webkit-tap-highlight-color: transparent; }
+#game, .hud, .prompt { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#game:focus { outline: none; }
+
 #game {
   position: fixed;
   inset: 0;
@@ -626,3 +631,43 @@ html[data-theme='cyberpunk'] .res-body .attn {
 .arrange-actions { display: flex; justify-content: space-between; gap: 8px; }
 html[data-theme='cyberpunk'] .chip[aria-pressed='true'] { background: rgba(255, 46, 147, 0.35); color: #fff; }
 html[data-theme='cyberpunk'] .arrange-agents label:hover { background: rgba(255, 255, 255, 0.06); }
+
+/* ---------------------------------------------------------------- Barre du haut sur petit écran */
+.hud-menu { display: contents; }
+.menu-btn { display: none; }
+.menu-only { display: none; }
+.prompt { font: inherit; font-weight: 600; border: 0; cursor: pointer; }
+@media (hover: none) {
+  .prompt kbd { display: none; }
+}
+@media (max-width: 760px) {
+  .hud { gap: 6px; top: 8px; left: 8px; right: 8px; }
+  .plate, .chip { font-size: 13px; padding: 5px 8px; }
+  #res-btn { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+  .hud .spacer { flex: 1 1 0; min-width: 0; }
+  .menu-btn { display: block; flex: none; }
+  .plate { flex: none; }
+  .hud-menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 8px;
+    min-width: 190px;
+    background: var(--parchment);
+    border: 3px solid var(--wood);
+    border-radius: 10px;
+    box-shadow: 0 0 0 2px var(--wood-dark), 0 10px 24px rgba(0, 0, 0, 0.45);
+  }
+  .hud-menu.open { display: flex; }
+  .hud-menu .chip { text-align: left; box-shadow: none; }
+  .hud-menu .menu-only { display: inline; }
+}
+html[data-theme='cyberpunk'] .hud-menu { border-width: 2px; }
+@media (max-width: 560px) {
+  /* Le nom du village laisse sa place : le drapeau suffit. */
+  #village-name { display: none; }
+}
