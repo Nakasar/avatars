@@ -279,10 +279,11 @@ Le flux utilise, avec un client OAuth d'organisation (saisi dans ⚙ ou `VITE_BR
 
 ## Le village (`/world`)
 
-Une seconde interface : un village en vue isométrique, en pixel art dessiné par programme (aucun fichier image). On se connecte à une organisation Breign (même session et même client OAuth que l’avatar, réglés dans ⚙ ou sur l’écran d’accueil du village) ; chaque agent de l’organisation devient un villageois qui vaque à ses occupations (puits, marché, potager, étang, verger, maison…). Toute la simulation tourne dans le navigateur.
+Une seconde interface pour discuter avec les agents de son organisation Breign de façon visuelle (ce n’est pas un jeu) : un village en vue isométrique, en pixel art dessiné par programme (aucun fichier image). On se connecte à une organisation (même session et même client OAuth que l’avatar) ; chaque agent devient un personnage qui vaque à ses occupations, dehors (puits, marché, potager, étang…) ou chez lui. Toute la simulation tourne dans le navigateur.
 
-- `ZQSD` / `WASD` / flèches pour marcher, clic ou toucher pour aller quelque part, `E` pour parler au villageois le plus proche, molette pour le zoom.
-- **Habitants** : la liste des agents ; en choisir un le fait venir jusqu’à vous.
-- La discussion utilise l’API de chat de l’agent (comme l’avatar sans application) ; les codes d’action sont retirés du texte affiché.
-- `?demo=1` : visite sans compte, avec des villageois fictifs ; `?time=day|dusk|night` force l’heure (sinon l’heure locale, lampadaires et fenêtres éclairés la nuit).
-- Code : `src/world/` (carte `map.ts`, sprites `sprites.ts`, rendu et tri isométrique `render.ts`, villageois `entities.ts`, discussion `dialogue.ts`).
+- **Discussion** : on s’approche d’un agent (`E` ou clic) ou on le choisit dans la liste **Agents** (il vient alors vous rejoindre). Le panneau s’ouvre sur votre **conversation principale** avec lui, avec tout son historique (`GET /organizations/{org}/chat/agents/{agent}/conversations`, `isMain`, puis `GET /conversations/{id}`). Les autres fils se choisissent dans la liste, `＋ Fil` en ouvre un nouveau, `★` en fait la conversation principale (`PUT …/chat/agents/{agent}/conversation`). Ouvrir un fil le marque comme lu.
+- **Au-dessus des têtes** : ✉ messages non lus, … réponse en cours, ❓ question qui vous attend (`GET /organizations/{org}/chat/overview`, relu toutes les 30 s).
+- **Maisons** : chacune a son intérieur, sur une carte à part (bureau, bibliothèque, cheminée, coin café, lit). On entre par la porte (`E`, clic sur la maison ou en poussant contre la porte) et on ressort par le paillasson. Les agents y passent une partie de leur temps.
+- `ZQSD` / `WASD` / flèches pour marcher, clic ou toucher pour aller quelque part, molette pour le zoom.
+- `?demo=1` : visite sans compte, avec des agents fictifs ; `?time=day|dusk|night` force l’heure (sinon l’heure locale).
+- Code : `src/world/` (cartes `map.ts`, sprites `sprites.ts`, rendu et tri isométrique `render.ts`, agents `entities.ts`, discussion `chat.ts`).

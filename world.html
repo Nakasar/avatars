@@ -13,7 +13,7 @@
     <section id="title" class="title">
       <div class="panel">
         <h1>Le village Breign</h1>
-        <p class="lead">Promenez-vous dans le village et discutez avec les agents de votre organisation, qui vaquent à leurs occupations.</p>
+        <p class="lead">Retrouvez les agents de votre organisation Breign dans un petit village : allez voir votre chef de projet, votre agent de veille ou votre développeur, et reprenez la conversation avec lui là où vous l’aviez laissée.</p>
         <p id="title-status" class="status" role="status"></p>
         <div id="title-out">
           <button type="button" id="login" class="btn primary">Se connecter avec Breign</button>
@@ -51,7 +51,7 @@
     <!-- Interface en jeu -->
     <header id="hud" class="hud" hidden>
       <div class="plate"><span class="flag">🏡</span> <span id="village-name">Village</span></div>
-      <button type="button" id="roster-btn" class="chip">Habitants <span id="roster-count"></span></button>
+      <button type="button" id="roster-btn" class="chip">Agents <span id="roster-count"></span></button>
       <span class="spacer"></span>
       <button type="button" id="help-btn" class="chip" aria-label="Aide">?</button>
       <a class="chip" href="/" title="Revenir à l’avatar">Avatar</a>
@@ -61,8 +61,9 @@
     <div id="prompt" class="prompt" hidden></div>
 
     <aside id="roster" class="roster" hidden>
-      <h2>Habitants <button type="button" id="roster-close" class="x" aria-label="Fermer">✕</button></h2>
-      <p class="sub">Choisissez quelqu’un : il vient vous voir.</p>
+      <h2>Agents <button type="button" id="roster-close" class="x" aria-label="Fermer">✕</button></h2>
+      <input id="roster-search" type="search" placeholder="Chercher un agent…" autocomplete="off" />
+      <p class="sub">Choisissez un agent : la discussion s’ouvre et il vient vous rejoindre.</p>
       <ul id="roster-list"></ul>
     </aside>
 
@@ -71,25 +72,36 @@
       <ul>
         <li><kbd>Z Q S D</kbd> / <kbd>W A S D</kbd> / flèches : marcher</li>
         <li>Clic ou toucher : aller à un endroit, ou parler à quelqu’un</li>
-        <li><kbd>E</kbd> ou <kbd>Espace</kbd> : parler au villageois tout proche</li>
-        <li><kbd>Échap</kbd> : fermer la discussion</li>
+        <li><kbd>E</kbd> ou <kbd>Espace</kbd> : parler à l’agent tout proche, entrer dans une maison ou en sortir</li>
+        <li>Au-dessus des têtes : ✉ messages non lus, … réponse en cours, ❓ question qui vous attend</li>
+        <li><kbd>Échap</kbd> : fermer la discussion ou un panneau</li>
         <li>Molette : zoom</li>
       </ul>
     </aside>
 
-    <!-- Discussion avec un villageois -->
-    <section id="dialog" class="dialog" hidden aria-live="polite">
-      <div id="dialog-portrait" class="portrait"></div>
-      <div class="dialog-body">
-        <div class="nameplate"><span id="dialog-name"></span></div>
-        <div id="dialog-log" class="log"></div>
-        <form id="dialog-form" class="reply">
-          <input id="dialog-input" autocomplete="off" />
-          <button type="submit" class="btn primary">Dire</button>
-        </form>
+    <!-- Discussion avec un agent : conversation principale, autres fils, nouveau fil -->
+    <aside id="chat" class="chat" hidden aria-label="Discussion">
+      <header class="chat-head">
+        <div id="chat-portrait" class="portrait"></div>
+        <div class="who">
+          <div id="chat-name" class="name"></div>
+          <div id="chat-role" class="role"></div>
+        </div>
+        <button type="button" id="chat-close" class="x" aria-label="Fermer la discussion">✕</button>
+      </header>
+      <div class="threads">
+        <label class="sr" for="chat-thread">Fil de discussion</label>
+        <select id="chat-thread"></select>
+        <button type="button" id="chat-main" class="chip" aria-label="En faire la conversation principale">★</button>
+        <button type="button" id="chat-new" class="chip" title="Ouvrir un nouveau fil de discussion">＋ Fil</button>
       </div>
-      <button type="button" id="dialog-close" class="x" aria-label="Fermer la discussion">✕</button>
-    </section>
+      <p class="threads-meta"><span id="chat-count"></span> <span class="legend">★ conversation principale</span></p>
+      <div id="chat-log" class="chat-log" aria-live="polite"></div>
+      <form id="chat-form" class="reply">
+        <textarea id="chat-input" rows="2" autocomplete="off"></textarea>
+        <button type="submit" class="btn primary">Envoyer</button>
+      </form>
+    </aside>
 
     <div id="toast" class="toast" role="alert" hidden></div>
 

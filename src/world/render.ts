@@ -1,6 +1,6 @@
-import { Ground, project, unproject, type VillageMap, type WorldObject } from './map';
+import { Ground, InteriorMap, project, unproject, type TileMap, type WorldObject } from './map';
 import { canvas as makeCanvas, ellipse, type Ctx } from './pixel';
-import { bakeGround, drawWater, objectSprite } from './sprites';
+import { bakeGround, drawWater, objectSprite, setWallTone } from './sprites';
 import type { Villager, Walker } from './entities';
 
 interface Drawable {
@@ -17,7 +17,7 @@ interface Drawable {
 }
 
 export interface Scene {
-  map: VillageMap;
+  map: TileMap;
   player: Walker;
   villagers: Villager[];
   /** Villageois à portée de discussion. */
@@ -38,7 +38,7 @@ export class Renderer {
   readonly ctx: Ctx;
   private buf: HTMLCanvasElement;
   private b: Ctx;
-  private ground: { img: HTMLCanvasElement; ox: number };
+  private ground!: { img: HTMLCanvasElement; ox: number };
   private shadow: HTMLCanvasElement;
   scale = 3;
   /** Coin haut gauche de la vue, en pixels du monde. */
@@ -47,17 +47,35 @@ export class Renderer {
   private camX?: number;
   private camY?: number;
   private water: Array<[number, number]> = [];
+  private map!: TileMap;
+  private baked = new Map<TileMap, { img: HTMLCanvasElement; ox: number; water: Array<[number, number]> }>();
 
-  constructor(readonly canvas: HTMLCanvasElement, private map: VillageMap) {
+  constructor(readonly canvas: HTMLCanvasElement, map: TileMap) {
     this.ctx = canvas.getContext('2d')!;
     [this.buf, this.b] = makeCanvas(1, 1);
-    this.ground = bakeGround(map);
     const [s, sctx] = makeCanvas(14, 6);
     sctx.globalAlpha = 0.3;
     ellipse(sctx, 7, 3, 6, 2, '#1d2a12');
     this.shadow = s;
-    for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) if (map.ground[map.idx(x, y)] === Ground.Water) this.water.push([x, y]);
+    this.setMap(map);
     this.scale = this.autoScale();
+  }
+
+  /** Change de carte (entrée ou sortie d'une maison) : sol mis en cache, caméra recentrée. */
+  setMap(map: TileMap) {
+    if (map === this.map) return;
+    this.map = map;
+    if (map instanceof InteriorMap) setWallTone(map.house.variant);
+    let b = this.baked.get(map);
+    if (!b) {
+      const water: Array<[number, number]> = [];
+      for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) if (map.ground[map.idx(x, y)] === Ground.Water) water.push([x, y]);
+      b = { ...bakeGround(map), water };
+      this.baked.set(map, b);
+    }
+    this.ground = b;
+    this.water = b.water;
+    this.camX = this.camY = undefined;
   }
 
   autoScale() {
@@ -85,6 +103,7 @@ export class Renderer {
   }
 
   render(s: Scene, dt: number) {
+    this.setMap(s.map);
     const dpr = 1;
     const cw = this.canvas.clientWidth, ch = this.canvas.clientHeight;
     if (this.canvas.width !== cw * dpr || this.canvas.height !== ch * dpr) {
@@ -98,8 +117,9 @@ export class Renderer {
       this.b.imageSmoothingEnabled = false;
     }
     // Caméra : suit le joueur en douceur.
-    const [px, py] = this.wp(s.player.x, s.player.y);
-    const fx = px, fy = py - 12;
+    // Dehors, la caméra suit le joueur ; dans une maison, la pièce entière reste cadrée.
+    const [px, py] = this.map.outdoor ? this.wp(s.player.x, s.player.y) : this.wp(this.map.w / 2, this.map.h / 2);
+    const fx = px, fy = py - (this.map.outdoor ? 12 : 22);
     const k = 1 - Math.exp(-dt * 6);
     this.camX = this.camX === undefined ? fx : this.camX + (fx - this.camX) * k;
     this.camY = this.camY === undefined ? fy : this.camY + (fy - this.camY) * k;
@@ -107,7 +127,7 @@ export class Renderer {
     this.top = Math.round(this.camY - bh / 2);
 
     const b = this.b;
-    b.fillStyle = '#2a4f2c';
+    b.fillStyle = this.map.outside;
     b.fillRect(0, 0, bw, bh);
     b.drawImage(this.ground.img, -this.left, -this.top);
     for (const [x, y] of this.water) {
@@ -119,7 +139,8 @@ export class Renderer {
 
     // Objets et personnages visibles, triés en profondeur.
     const items: Drawable[] = [];
-    const nightImg = s.night > 0.45;
+    const night = this.map.outdoor ? s.night : 0;
+    const nightImg = night > 0.45;
     for (const o of this.map.objects) {
       const spr = objectSprite(o, this.map);
       const [wx, wy] = this.wp(o.x, o.y);
@@ -128,7 +149,7 @@ export class Renderer {
       const img = nightImg && spr.night ? spr.night : spr.img;
       items.push({ ...box(o), sx, sy, sw: img.width, sh: img.height, draw: () => b.drawImage(img, sx, sy) });
     }
-    const walkers: Walker[] = [...s.villagers.filter((v) => !v.hidden), s.player];
+    const walkers: Walker[] = [...s.villagers.filter((v) => v.where === s.map), s.player];
     for (const w of walkers) {
       const [wx, wy] = this.wp(w.x, w.y);
       const sx = Math.round(wx - this.left), sy = Math.round(wy - this.top);
@@ -154,8 +175,8 @@ export class Renderer {
     for (const it of sortIso(items)) it.draw();
 
     // Nuit : teinte bleutée puis halos des lampadaires et fenêtres.
-    if (s.night > 0.02) {
-      const n = s.night;
+    if (night > 0.02) {
+      const n = night;
       b.globalCompositeOperation = 'multiply';
       const mix = (a: number, c: number) => Math.round(a + (c - a) * n);
       b.fillStyle = `rgb(${mix(255, 70)}, ${mix(255, 82)}, ${mix(255, 150)})`;
@@ -197,7 +218,7 @@ export class Renderer {
     ctx.textBaseline = 'bottom';
     ctx.lineJoin = 'round';
     for (const v of s.villagers) {
-      if (v.hidden) continue;
+      if (v.where !== s.map) continue;
       const d = Math.hypot(v.x - s.player.x, v.y - s.player.y);
       const focus = v === s.target || v === s.hover;
       if (d > 9 && !focus) continue;
@@ -218,16 +239,18 @@ export class Renderer {
         ctx.fillText(v.label, x, top + 13);
       }
       ctx.globalAlpha = 1;
-      const bubble = v.thinking ? '…' : v.emote?.text;
-      if (bubble) this.bubble(x, top - 18, bubble);
+      // État des conversations avec l'agent, sinon une petite humeur passagère.
+      const st = v.status;
+      const bubble = v.thinking || st.generating ? '…' : st.pending ? '❓' : st.unread ? `✉ ${st.unread}` : v.emote?.text;
+      if (bubble) this.bubble(x, top - 18, bubble, Boolean(st.unread || st.pending) && !v.thinking);
     }
   }
 
-  private bubble(x: number, y: number, text: string) {
+  private bubble(x: number, y: number, text: string, alert = false) {
     const ctx = this.ctx;
     ctx.font = '600 14px system-ui, sans-serif';
     const w = Math.max(26, ctx.measureText(text).width + 14), h = 22;
-    ctx.fillStyle = '#fffaf0';
+    ctx.fillStyle = alert ? '#ffe08a' : '#fffaf0';
     ctx.strokeStyle = '#3a2a1c';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -237,7 +260,6 @@ export class Renderer {
     ctx.lineTo(x + 4, y);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#fffaf0';
     ctx.fillRect(x - 3, y - 2, 6, 3);
     ctx.fillStyle = '#3a2a1c';
     ctx.textBaseline = 'middle';

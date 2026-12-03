@@ -1,4 +1,4 @@
-import { ACTIVITY_LABEL, type Activity, type House, type Spot, type VillageMap } from './map';
+import { ACTIVITY_LABEL, INDOOR, OUTDOOR, type Activity, type InteriorMap, type Spot, type TileMap, type VillageMap } from './map';
 import { findPath } from './path';
 import { hash, rng } from './pixel';
 import { charSheet, lookFromId, type CharSheet, type Facing, type Look } from './sprites';
@@ -13,9 +13,8 @@ export class Walker {
   speed = 1.7;
   anim = 0;
   readonly sheet: CharSheet;
-  hidden = false;
 
-  constructor(readonly look: Look, x: number, y: number) {
+  constructor(readonly look: Look, x: number, y: number, public where: TileMap) {
     this.x = x;
     this.y = y;
     this.sheet = charSheet(look);
@@ -36,7 +35,7 @@ export class Walker {
     this.faceDir(x - this.x, y - this.y);
   }
 
-  goTo(map: VillageMap, tx: number, ty: number) {
+  goTo(map: TileMap, tx: number, ty: number) {
     const p = findPath(map, this.tile, [tx, ty]);
     if (!p) return false;
     this.path = p;
@@ -85,59 +84,100 @@ export interface AgentInfo {
   description?: string;
   role?: string;
   picture?: string;
+  organisationId?: string;
 }
 
-type State = 'idle' | 'walk' | 'busy' | 'inside' | 'talk' | 'summoned';
+/** État des conversations de l'utilisateur avec l'agent (aperçu du chat Breign). */
+export interface AgentStatus {
+  unread: number;
+  generating: boolean;
+  pending: number;
+}
 
-/** Villageois : un agent Breign qui vaque à ses occupations, côté navigateur seulement. */
+type State = 'idle' | 'walk' | 'busy' | 'talk' | 'summoned';
+
+/**
+ * Un agent Breign, représenté par un personnage qui vaque à ses occupations dans le village
+ * et chez lui (simulation dans le navigateur seulement).
+ */
 export class Villager extends Walker {
   state: State = 'idle';
   activity: Activity = 'stroll';
   private timer: number;
   private spot?: Spot;
+  private indoorLeft = 0;
   private readonly R: () => number;
+  private baseSpeed = 1.5;
   /** Préférences d'occupations : chacun a ses habitudes. */
   private readonly weights: Array<[Activity, number]>;
   emote?: { text: string; until: number };
-  /** Réponse en cours de génération : bulle « … ». */
+  /** Réponse en cours de génération dans cette page : bulle « … ». */
   thinking = false;
-  /** Rappelé auprès du joueur depuis la liste des habitants. */
+  status: AgentStatus = { unread: 0, generating: false, pending: 0 };
+  /** Rappelé auprès du joueur depuis la liste des agents. */
   onArrive?: () => void;
 
-  constructor(readonly agent: AgentInfo, readonly home: House, map: VillageMap) {
-    super(lookFromId(agent.id), home.doorTile[0] + 0.5, home.doorTile[1] + 0.5);
+  constructor(readonly agent: AgentInfo, readonly village: VillageMap, readonly home: InteriorMap) {
+    super(lookFromId(agent.id), home.house.doorTile[0] + 0.5, home.house.doorTile[1] + 0.5, village);
     this.R = rng(hash(agent.id) ^ 0x9e3779b9);
-    this.speed = 1.3 + this.R() * 0.7;
-    const all: Activity[] = ['well', 'market', 'field', 'pond', 'plaza', 'orchard', 'home', 'stroll'];
-    const fav = all[Math.floor(this.R() * all.length)];
-    this.weights = all.map((a) => [a, (a === fav ? 4 : 1) * (a === 'home' ? 0.6 : 1) * (0.5 + this.R())]);
+    this.speed = this.baseSpeed = 1.3 + this.R() * 0.7;
+    const fav = OUTDOOR[Math.floor(this.R() * OUTDOOR.length)];
+    const favIn = INDOOR[Math.floor(this.R() * INDOOR.length)];
+    this.weights = [...OUTDOOR, ...INDOOR].map((a) => [a, (a === fav || a === favIn ? 4 : 1) * (a === 'home' ? 1.2 : 1) * (0.5 + this.R())]);
     this.timer = this.R() * 4;
-    // Départ dispersé : chacun commence quelque part dans le village.
-    const start = this.pickSpot(map, this.pickActivity());
-    if (start) {
-      this.x = start.x + 0.5;
-      this.y = start.y + 0.5;
+    // Départ dispersé : chacun commence quelque part, dehors ou chez lui.
+    if (this.R() < 0.3) this.enter();
+    else {
+      const start = this.pickSpot(this.pickActivity());
+      if (start) [this.x, this.y] = [start.x + 0.5, start.y + 0.5];
     }
   }
 
   get label() {
     if (this.state === 'talk') return 'discute avec vous';
-    if (this.state === 'inside') return 'est chez soi';
     if (this.state === 'summoned') return 'vient vous voir';
+    if (this.where === this.home && this.state === 'idle') return 'est chez soi';
     return ACTIVITY_LABEL[this.activity];
   }
 
-  private pickActivity(): Activity {
-    const total = this.weights.reduce((s, [, w]) => s + w, 0);
-    let r = this.R() * total;
-    for (const [a, w] of this.weights) if ((r -= w) <= 0) return a;
-    return 'stroll';
+  /** Où le trouver, pour la liste des agents. */
+  get place() {
+    return this.where === this.home ? 'chez soi' : 'au village';
   }
 
-  private pickSpot(map: VillageMap, a: Activity): Spot | undefined {
-    if (a === 'home') return { x: this.home.doorTile[0], y: this.home.doorTile[1] };
-    const list = map.spots[a];
-    return list.length ? list[Math.floor(this.R() * list.length)] : undefined;
+  private pickActivity(): Activity {
+    if (this.where === this.home && this.indoorLeft <= 0) return 'leave';
+    const pool = this.where === this.home ? INDOOR : OUTDOOR;
+    const list = this.weights.filter(([a]) => pool.includes(a));
+    const total = list.reduce((s, [, w]) => s + w, 0);
+    let r = this.R() * total;
+    for (const [a, w] of list) if ((r -= w) <= 0) return a;
+    return list[0][0];
+  }
+
+  private pickSpot(a: Activity): Spot | undefined {
+    if (a === 'home') return { x: this.home.house.doorTile[0], y: this.home.house.doorTile[1] };
+    const list = this.where.spots[a];
+    return list?.length ? list[Math.floor(this.R() * list.length)] : undefined;
+  }
+
+  private enter() {
+    this.where = this.home;
+    [this.x, this.y] = this.home.spawn;
+    this.indoorLeft = 1 + Math.floor(this.R() * 3);
+    this.facing = 'up';
+    this.state = 'idle';
+    this.timer = 0.6;
+    this.path = [];
+  }
+
+  private exit() {
+    this.where = this.village;
+    [this.x, this.y] = [this.home.house.doorTile[0] + 0.5, this.home.house.doorTile[1] + 0.5];
+    this.facing = 'down';
+    this.state = 'idle';
+    this.timer = 0.6;
+    this.path = [];
   }
 
   say(text: string, seconds = 2.5, now = performance.now() / 1000) {
@@ -146,7 +186,6 @@ export class Villager extends Walker {
 
   startTalk(px: number, py: number) {
     this.state = 'talk';
-    this.hidden = false;
     this.path = [];
     this.moving = false;
     this.onArrive = undefined;
@@ -154,13 +193,29 @@ export class Villager extends Walker {
   }
 
   endTalk() {
+    if (this.state !== 'talk') return;
     this.state = 'idle';
-    this.timer = 1 + this.R() * 2;
+    this.timer = 2 + this.R() * 3;
   }
 
-  /** Vient jusqu'au joueur (liste des habitants), puis appelle `onArrive`. */
-  summon(map: VillageMap, px: number, py: number, onArrive: () => void) {
-    this.hidden = false;
+  /**
+   * Vient jusqu'au joueur (liste des agents), puis appelle `onArrive`. S'il est ailleurs, il
+   * arrive par l'entrée de la carte du joueur (sa porte au village, le paillasson d'un intérieur).
+   */
+  summon(map: TileMap, px: number, py: number, onArrive?: () => void) {
+    if (this.where !== map) {
+      this.where = map;
+      const entry = map === this.village ? [this.home.house.doorTile[0] + 0.5, this.home.house.doorTile[1] + 0.5] : map.spawn;
+      [this.x, this.y] = entry;
+      this.path = [];
+    }
+    if (Math.hypot(this.x - px, this.y - py) < 1.4) {
+      this.state = 'idle';
+      this.timer = 8;
+      this.faceTowards(px, py);
+      onArrive?.();
+      return true;
+    }
     const [tx, ty] = [Math.floor(px), Math.floor(py)];
     const near = [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]
       .map(([dx, dy]) => [tx + dx, ty + dy] as [number, number])
@@ -169,28 +224,36 @@ export class Villager extends Walker {
     for (const [x, y] of near)
       if (this.goTo(map, x, y)) {
         this.state = 'summoned';
+        this.speed = this.baseSpeed * 2.2; // on vous attend : il presse le pas
         this.onArrive = onArrive;
         return true;
       }
     return false;
   }
 
-  update(dt: number, now: number, map: VillageMap, player: Walker) {
+  update(dt: number, now: number, player: Walker) {
     if (this.emote && this.emote.until < now) this.emote = undefined;
-    const nearPlayer = (x: number, y: number) => Math.hypot(x - player.x, y - player.y) < 0.45;
+    const sameMap = player.where === this.where;
+    const nearPlayer = (x: number, y: number) => sameMap && Math.hypot(x - player.x, y - player.y) < 0.45;
     switch (this.state) {
       case 'talk':
         this.moving = false;
-        this.faceTowards(player.x, player.y);
+        if (sameMap) this.faceTowards(player.x, player.y);
         return;
       case 'summoned':
+        if (!sameMap) {
+          this.state = 'idle';
+          this.speed = this.baseSpeed;
+          return;
+        }
         if (this.follow(dt, nearPlayer) || Math.hypot(this.x - player.x, this.y - player.y) < 1.3) {
           this.path = [];
           this.moving = false;
           const cb = this.onArrive;
           this.onArrive = undefined;
+          this.speed = this.baseSpeed;
           this.state = 'idle';
-          this.timer = 6;
+          this.timer = 8;
           this.faceTowards(player.x, player.y);
           cb?.();
         }
@@ -198,24 +261,14 @@ export class Villager extends Walker {
       case 'walk':
         if (this.follow(dt, nearPlayer)) {
           this.moving = false;
-          if (this.activity === 'home') {
-            this.state = 'inside';
-            this.hidden = true;
-            this.timer = 6 + this.R() * 10;
-          } else {
-            this.state = 'busy';
-            this.timer = 5 + this.R() * 12;
-            if (this.spot?.face) this.faceTowards(this.spot.face[0], this.spot.face[1]);
-            if (this.R() < 0.35) this.say(EMOTES[this.activity][Math.floor(this.R() * EMOTES[this.activity].length)], 3, now);
-          }
-        }
-        return;
-      case 'inside':
-        if ((this.timer -= dt) <= 0) {
-          this.hidden = false;
-          this.facing = 'down';
-          this.state = 'idle';
-          this.timer = 0.5;
+          if (this.activity === 'home') return this.enter();
+          if (this.activity === 'leave') return this.exit();
+          if (this.where === this.home) this.indoorLeft--;
+          this.state = 'busy';
+          this.timer = 6 + this.R() * 14;
+          if (this.spot?.face) this.faceTowards(this.spot.face[0], this.spot.face[1]);
+          const e = EMOTES[this.activity];
+          if (e && this.R() < 0.25) this.say(e[Math.floor(this.R() * e.length)], 3, now);
         }
         return;
       case 'busy':
@@ -228,9 +281,9 @@ export class Villager extends Walker {
         if ((this.timer -= dt) > 0) return;
         for (let tries = 0; tries < 4; tries++) {
           const a = this.pickActivity();
-          const spot = this.pickSpot(map, a);
+          const spot = this.pickSpot(a);
           if (!spot) continue;
-          if (this.goTo(map, spot.x, spot.y)) {
+          if (this.goTo(this.where, spot.x, spot.y)) {
             this.activity = a;
             this.spot = spot;
             this.state = 'walk';
@@ -242,13 +295,16 @@ export class Villager extends Walker {
   }
 }
 
-const EMOTES: Record<Activity, string[]> = {
-  well: ['💧', '…'],
-  market: ['🍎', '🥕', '💬'],
-  field: ['🌱', '🌾', '♪'],
-  pond: ['🐟', '♪', '…'],
-  plaza: ['♪', '💬', '☀'],
-  orchard: ['🍎', '♪'],
-  home: ['🏠'],
-  stroll: ['♪', '☀', '💭'],
+const EMOTES: Partial<Record<Activity, string[]>> = {
+  well: ['💧'],
+  market: ['🍎', '🥕'],
+  field: ['🌱', '🌾'],
+  pond: ['🐟', '…'],
+  plaza: ['☀'],
+  orchard: ['🍎'],
+  stroll: ['♪', '☀'],
+  desk: ['💻', '📝'],
+  books: ['📚'],
+  coffee: ['☕'],
+  hearth: ['🔥'],
 };
