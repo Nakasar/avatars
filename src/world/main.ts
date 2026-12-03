@@ -14,6 +14,7 @@ import { BreignLife, OrgLife, type Duty, type LifeEvent } from './life';
 import type { Spot } from './map';
 import { canRotate, HALLS, HallMap, InteriorMap, Room, VillageMap, type BuildingId, type HallKind, type Station, type TileMap } from './map';
 import { Arranger, loadArrangement, saveArrangement } from './arrange';
+import { Gamepads } from './gamepad';
 import { Renderer } from './render';
 import { loadResources, NO_RESOURCES, toolVariant, type OrgResources, type Resource } from './resources';
 import { ResourcePanel } from './respanel';
@@ -888,11 +889,7 @@ addEventListener('keydown', (e) => {
     } else if (e.code === 'KeyR') {
       if (arranger.picked && !arranger.rotate()) toast('La porte ne peut pas donner de ce côté ici.', 3000);
       renderArrange();
-    } else if (e.key === 'Escape') {
-      if (arranger.carrying || arranger.picked) arranger.drop();
-      else closeArrange();
-      renderArrange();
-    }
+    } else if (e.key === 'Escape') back();
     return;
   }
   if (e.code in MOVE) {
@@ -907,18 +904,50 @@ addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter') {
     e.preventDefault();
     interact();
-  } else if (e.key === 'Escape') {
-    if (!$('welcome').hidden) $('welcome').hidden = true;
-    else if (following) stopFollow();
-    else if (journal?.open) journal.close();
-    else if (!$('roster').hidden || !$('help').hidden) {
-      $('roster').hidden = true;
-      $('help').hidden = true;
-    } else if (panel?.open) panel.close();
-    else chat?.close();
-  }
+  } else if (e.key === 'Escape') back();
 });
+
+/** Échap (ou Ⓑ) : ferme ce qui est au-dessus, un cran à la fois. */
+function back() {
+  if (arranger.active) {
+    if (arranger.carrying || arranger.picked) arranger.drop();
+    else closeArrange();
+    renderArrange();
+  } else if (!$('welcome').hidden) $('welcome').hidden = true;
+  else if (following) stopFollow();
+  else if (journal?.open) journal.close();
+  else if (!$('roster').hidden || !$('help').hidden) {
+    $('roster').hidden = true;
+    $('help').hidden = true;
+  } else if (panel?.open) panel.close();
+  else chat?.close();
+}
 addEventListener('keyup', (e) => keys.delete(e.code));
+
+// Manette : elle s'ajoute au clavier, à la souris et au tactile (voir gamepad.ts).
+const pad = new Gamepads({
+  playing: () => playing,
+  arranging: () => arranger.active,
+  interact: () => (following ? openCard(following) : interact()),
+  back,
+  roster: () => $('roster-btn').click(),
+  journal: () => $('journal-btn').click(),
+  help: () => $('help-btn').click(),
+  zoom: (step) => (renderer.scale = Math.max(2, Math.min(6, renderer.scale + step))),
+  arrangeClick: () => {
+    // Le centre de la vue fait office de curseur.
+    const [fx, fy] = arranger.focus;
+    arranger.hoverTile = [Math.floor(fx), Math.floor(fy)];
+    if (arranger.carrying && !arranger.ghost()?.ok) toast('Pas ici : il faut de l’herbe libre (ni route, ni eau, ni autre bâtiment) et une porte qu’un chemin peut rejoindre.', 4000);
+    arranger.click(fx, fy);
+    renderArrange();
+  },
+  arrangeRotate: () => {
+    if (arranger.picked && !arranger.rotate()) toast('La porte ne peut pas donner de ce côté ici.', 3000);
+    renderArrange();
+  },
+  toast: (msg) => toast(msg, 7000),
+});
 addEventListener('blur', () => keys.clear());
 
 function villagerAt(cx: number, cy: number) {
@@ -1200,9 +1229,15 @@ function updatePlayer(dt: number) {
     const m = MOVE[k];
     if (m) [vx, vy] = [vx + m[0], vy + m[1]];
   }
+  // Stick : la vitesse suit l'inclinaison (le clavier, lui, marche toujours au pas normal).
+  let pace = 1;
+  if (!vx && !vy && (pad.walk[0] || pad.walk[1])) {
+    [vx, vy] = pad.walk;
+    pace = Math.max(0.35, Math.hypot(vx, vy));
+  }
   if (vx || vy) {
     const len = Math.hypot(vx, vy);
-    const step = (player.speed * dt) / len;
+    const step = (player.speed * dt * pace) / len;
     const nx = player.x + vx * step, ny = player.y + vy * step;
     const bx = blockedAt(map, nx, player.y), by = blockedAt(map, player.x, ny);
     if (!bx) player.x = nx;
@@ -1253,14 +1288,17 @@ function nearest(): Villager | undefined {
 
 let lastPrompt: string | null = null;
 function showPrompt(text: string | null) {
-  if (text === lastPrompt) return;
-  lastPrompt = text;
+  const key = pad.active ? 'A' : 'E';
+  if (text && `${key}${text}` === lastPrompt) return;
+  if (!text && lastPrompt === null) return;
+  lastPrompt = text && `${key}${text}`;
   const prompt = $('prompt');
   if (!text) return void (prompt.hidden = true);
   prompt.hidden = false;
   prompt.replaceChildren();
   const k = document.createElement('kbd');
-  k.textContent = 'E';
+  k.textContent = key;
+  k.classList.toggle('pad-a', pad.active);
   prompt.append(k, document.createTextNode(` ${text}`));
 }
 
@@ -1270,6 +1308,7 @@ function frame(now: number) {
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
   const t = now / 1000;
+  pad.poll(now, dt);
   if (playing && arranger.active) {
     let vx = 0, vy = 0;
     for (const k of keys) {
@@ -1277,9 +1316,22 @@ function frame(now: number) {
       if (m) [vx, vy] = [vx + m[0], vy + m[1]];
     }
     if (vx || vy) arranger.nudge(vx / Math.hypot(vx, vy), vy / Math.hypot(vx, vy), dt);
+    else if (pad.walk[0] || pad.walk[1]) {
+      arranger.nudge(...pad.walk, dt);
+      arranger.hoverTile = [Math.floor(arranger.focus[0]), Math.floor(arranger.focus[1])];
+    }
     for (const v of villagers) v.update(dt, t, player);
     showPrompt(null);
   } else if (playing) {
+    if (pad.walk[0] || pad.walk[1]) {
+      // Comme une touche de marche : on reprend la main sur le trajet et la vue.
+      if (following) stopFollow();
+      player.path = [];
+      walkingTo = undefined;
+      walkingToDoor = undefined;
+      walkingToStation = undefined;
+      walkingToMailbox = false;
+    }
     updatePlayer(dt);
     for (const v of villagers) v.update(dt, t, player);
     // L'agent en discussion reste tourné vers vous tant que vous êtes près de lui.
@@ -1287,7 +1339,7 @@ function frame(now: number) {
     if (talking && talking.state === 'talk' && (talking.where !== player.where || Math.hypot(talking.x - player.x, talking.y - player.y) > 3.5)) talking.endTalk();
     target = nearest();
     station = target ? undefined : nearStation();
-    if (panel?.open && player.where instanceof HallMap && !player.path.length && !keys.size) {
+    if (panel?.open && player.where instanceof HallMap && !player.path.length && !keys.size && !pad.walk[0] && !pad.walk[1]) {
       // La fiche se ferme quand on s'éloigne du poste.
       const st = panel.current && player.where.station(panel.current.id);
       if (st && Math.hypot(st.obj.x + 0.5 - player.x, st.obj.y + 0.5 - player.y) > 3) panel.close();
