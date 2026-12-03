@@ -11,6 +11,7 @@ import { Renderer } from './render';
 import { loadResources, NO_RESOURCES, toolVariant, type OrgResources, type Resource } from './resources';
 import { ResourcePanel } from './respanel';
 import { charSheet, lookFromId } from './sprites';
+import { getTheme, hallDisplayName, initTheme, isCyber, setTheme, themeInfo, WORLD_THEMES, type WorldTheme } from './theme';
 
 /**
  * /world : le village. On se connecte à une organisation Breign (même session que l'avatar),
@@ -20,6 +21,7 @@ import { charSheet, lookFromId } from './sprites';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
+initTheme();
 let settings: AppSettings = adoptSharedOrg(loadSettings());
 const village = new VillageMap();
 /** Un intérieur par maison, sur sa propre carte. */
@@ -415,7 +417,7 @@ const STATION_VERB: Record<Resource['kind'], string> = { tool: 'Examiner l’out
 
 function hallLabel(h: HallMap) {
   const n = h.stations.length, info = HALLS[h.kind];
-  return `Entrer dans ${info.name} · ${n} ${n > 1 ? info.unit[1] : info.unit[0]}`;
+  return `Entrer dans ${hallDisplayName(h.kind, info.name)} · ${n} ${n > 1 ? info.unit[1] : info.unit[0]}`;
 }
 
 // ---------------------------------------------------------------- Maisons : entrer, sortir
@@ -615,9 +617,42 @@ $('help-btn').addEventListener('click', () => {
   $('roster').hidden = true;
 });
 $('res-btn').addEventListener('click', () =>
-  toast('Au nord de la place : la forge (outils), la bibliothèque (bases de connaissance), la mairie (automatisations) et l’espace de travail (projets). Au sud : l’entrepôt (fichiers produits) et votre maison, avec sa boîte aux lettres.', 9000),
+  toast(
+    isCyber()
+      ? 'Au nord de la place : le cyber-labo (outils), le datacenter (bases de connaissance), la tour de contrôle (automatisations) et le cyber-bar (projets). Au sud : le dépôt cargo (fichiers produits) et votre appartement, avec son terminal de messagerie.'
+      : 'Au nord de la place : la forge (outils), la bibliothèque (bases de connaissance), la mairie (automatisations) et l’espace de travail (projets). Au sud : l’entrepôt (fichiers produits) et votre maison, avec sa boîte aux lettres.',
+    9000,
+  ),
 );
 $('help-close').addEventListener('click', () => ($('help').hidden = true));
+
+function syncThemeUI() {
+  const t = themeInfo(getTheme());
+  $('theme-btn').textContent = `${t.icon} ${t.short}`;
+  $('village-flag').textContent = t.icon;
+  document.querySelectorAll<HTMLButtonElement>('[data-theme-opt]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.themeOpt === t.id));
+  });
+}
+
+function applyTheme(next: WorldTheme) {
+  if (next === getTheme()) return;
+  setTheme(next);
+  renderer.invalidateTheme();
+  syncThemeUI();
+  if (!$('roster').hidden) renderRoster();
+}
+
+document.querySelectorAll<HTMLButtonElement>('[data-theme-opt]').forEach((btn) => {
+  btn.addEventListener('click', () => applyTheme(btn.dataset.themeOpt as WorldTheme));
+});
+$('theme-btn').addEventListener('click', () => {
+  const idx = WORLD_THEMES.findIndex((t) => t.id === getTheme());
+  const next = WORLD_THEMES[(idx + 1) % WORLD_THEMES.length].id;
+  applyTheme(next);
+  toast(`Skin activé : ${themeInfo(next).icon} ${themeInfo(next).label}`, 3000);
+});
+syncThemeUI();
 
 function renderRoster() {
   const ul = $('roster-list');

@@ -471,3 +471,143 @@ html, body {
 .res-tabs .chip.on { background: var(--accent); }
 .linkish { font: inherit; font-weight: 700; color: var(--wood); background: none; border: none; padding: 0; text-align: left; cursor: pointer; text-decoration: underline dotted; overflow-wrap: anywhere; }
 .linkish.small { font-size: 12px; align-self: flex-start; margin-top: 2px; }
+
+/* ---------------------------------------------------------------- Sélecteur de skin */
+.theme-picker {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.theme-opt {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 2px solid var(--wood);
+  background: rgba(255, 255, 255, 0.45);
+  color: var(--ink);
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.theme-opt[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--wood-dark);
+  box-shadow: 0 2px 0 var(--wood-dark);
+}
+.theme-opt:hover { filter: brightness(1.04); }
+
+/* ---------------------------------------------------------------- Skin : Quartier Cyberpunk */
+html[data-theme='cyberpunk'] {
+  --wood: #00d9ff;
+  --wood-dark: #070a14;
+  --parchment: #121726;
+  --parchment-dark: #1d263d;
+  --ink: #e4f2ff;
+  --accent: #ff2e93;
+  --leaf: #39ff88;
+  color-scheme: dark;
+}
+html[data-theme='cyberpunk'],
+html[data-theme='cyberpunk'] body {
+  background: #111521;
+}
+html[data-theme='cyberpunk'] .panel,
+html[data-theme='cyberpunk'] .dialog,
+html[data-theme='cyberpunk'] .roster,
+html[data-theme='cyberpunk'] .help,
+html[data-theme='cyberpunk'] .chat,
+html[data-theme='cyberpunk'] .res {
+  border-width: 2px;
+  box-shadow: 0 0 0 2px var(--wood-dark), 0 0 22px rgba(0, 217, 255, 0.22), inset 0 0 0 1px rgba(0, 217, 255, 0.25);
+}
+html[data-theme='cyberpunk'] .plate,
+html[data-theme='cyberpunk'] .chip {
+  border-width: 2px;
+  box-shadow: 0 3px 0 var(--wood-dark), 0 0 12px rgba(0, 217, 255, 0.18);
+}
+html[data-theme='cyberpunk'] .title h1 {
+  color: #00e5ff;
+  text-shadow: 0 0 14px rgba(0, 229, 255, 0.55);
+}
+html[data-theme='cyberpunk'] .btn {
+  background: #1a2338;
+  color: var(--ink);
+  border-color: var(--wood);
+  box-shadow: 0 3px 0 var(--wood-dark);
+}
+html[data-theme='cyberpunk'] .btn.primary {
+  background: var(--accent);
+  border-color: #ff85c0;
+  color: #fff;
+}
+html[data-theme='cyberpunk'] .btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: #7aefff;
+}
+html[data-theme='cyberpunk'] .theme-opt {
+  background: rgba(26, 35, 56, 0.75);
+  color: var(--ink);
+  border-color: #2b3c5e;
+}
+html[data-theme='cyberpunk'] .theme-opt[aria-pressed='true'] {
+  background: rgba(255, 46, 147, 0.22);
+  border-color: #ff2e93;
+  color: #fff;
+  box-shadow: 0 0 12px rgba(255, 46, 147, 0.35);
+}
+html[data-theme='cyberpunk'] .fold,
+html[data-theme='cyberpunk'] .roster li button,
+html[data-theme='cyberpunk'] .res-list li,
+html[data-theme='cyberpunk'] .res-counts div,
+html[data-theme='cyberpunk'] .res-agent {
+  background: rgba(255, 255, 255, 0.06);
+}
+html[data-theme='cyberpunk'] .fold input,
+html[data-theme='cyberpunk'] .reply input,
+html[data-theme='cyberpunk'] .threads select,
+html[data-theme='cyberpunk'] .chat .reply textarea,
+html[data-theme='cyberpunk'] #roster-search,
+html[data-theme='cyberpunk'] .res-search input,
+html[data-theme='cyberpunk'] .res-ticket {
+  background: #0c101c;
+  color: var(--ink);
+  border-color: #2d4369;
+}
+html[data-theme='cyberpunk'] .msg.me {
+  background: #231836;
+  border-color: #ff2e93;
+}
+html[data-theme='cyberpunk'] .msg.agent {
+  background: #102036;
+  border-color: #00d9ff;
+}
+html[data-theme='cyberpunk'] .msg a { color: #7aefff; }
+html[data-theme='cyberpunk'] .prompt {
+  background: rgba(11, 16, 28, 0.9);
+  border: 1px solid #00d9ff;
+  color: #d8f8ff;
+  box-shadow: 0 0 14px rgba(0, 217, 255, 0.25);
+}
+html[data-theme='cyberpunk'] .prompt kbd,
+html[data-theme='cyberpunk'] .help kbd {
+  background: #1a2640;
+  color: #00e5ff;
+  border-bottom-color: #00a8c7;
+}
+html[data-theme='cyberpunk'] .chat-head .portrait,
+html[data-theme='cyberpunk'] .dialog .portrait,
+html[data-theme='cyberpunk'] .res-icon {
+  background: #192238;
+}
+html[data-theme='cyberpunk'] .toast {
+  background: #2e1530;
+  border: 2px solid #ff2e93;
+  color: #ffe0f0;
+}
+html[data-theme='cyberpunk'] .res-body .attn {
+  background: rgba(255, 46, 147, 0.2);
+  color: #ffc2e0;
+}
+

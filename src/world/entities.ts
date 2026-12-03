@@ -2,6 +2,7 @@ import { ACTIVITY_LABEL, HALLS, HallMap, INDOOR, OUTDOOR, Room, type Activity, t
 import { findPath } from './path';
 import { hash, rng } from './pixel';
 import { charSheet, lookFromId, type CharSheet, type Facing, type Look } from './sprites';
+import { hallDisplayAt, isCyber } from './theme';
 
 /** Personnage qui marche sur la grille : position continue (en tuiles), chemin, animation. */
 export class Walker {
@@ -158,17 +159,17 @@ export class Villager extends Walker {
     if (this.state === 'summoned') return 'vient vous voir';
     if (this.where === this.home && this.state === 'idle') return 'est chez soi';
     const g = this.goal;
-    if (g && this.activity === 'visit') return `part ${HALLS[g.hall.kind].at}`;
+    if (g && this.activity === 'visit') return `part ${hallDisplayAt(g.hall.kind, HALLS[g.hall.kind].at)}`;
     if (g && this.activity === 'work') return `${HALLS[g.hall.kind].verb} « ${g.name} »`;
-    if (this.where instanceof HallMap) return `est ${HALLS[this.where.kind].at}`;
+    if (this.where instanceof HallMap) return `est ${hallDisplayAt(this.where.kind, HALLS[this.where.kind].at)}`;
     return ACTIVITY_LABEL[this.activity];
   }
 
   /** Où le trouver, pour la liste des agents. */
   get place() {
     if (this.where === this.home) return 'chez soi';
-    if (this.where instanceof HallMap) return HALLS[this.where.kind].at;
-    return 'au village';
+    if (this.where instanceof HallMap) return hallDisplayAt(this.where.kind, HALLS[this.where.kind].at);
+    return isCyber() ? 'dans le quartier' : 'au village';
   }
 
   private pickActivity(): Activity {
