@@ -991,3 +991,27 @@ html[data-theme='starwars'] .res-actions textarea, html[data-theme='starwars'] .
 .res-form label { display: flex; gap: 6px; align-items: flex-start; }
 .res-form input[type='checkbox'] { width: auto; margin: 2px 0 0; flex: none; }
 .res-list li > .btn.small { align-self: flex-start; }
+
+/* ---------------------------------------------------------------- Manette */
+/* Boutons de face aux couleurs Xbox, dans l'invite et l'aide. */
+.prompt kbd.pad-a, .help kbd.pad-a,
+.help kbd.pad-b, .help kbd.pad-x, .help kbd.pad-y {
+  min-width: 1.5em;
+  padding: 1px 0;
+  border-radius: 999px;
+  border: 0;
+  color: #fff;
+  font-weight: 700;
+}
+.prompt kbd.pad-a, .help kbd.pad-a { background: #3f9b2f; }
+.help kbd.pad-b { background: #c8312b; }
+.help kbd.pad-x { background: #2c6fd1; }
+.help kbd.pad-y { background: #d9a520; color: #2a1d05; }
+body.pad .prompt kbd { display: inline-block; }
+/* La sélection doit se voir de loin, depuis le canapé. */
+body.pad :focus {
+  outline: 3px solid #ffd54a;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px rgba(255, 213, 74, 0.35);
+}
+body.pad canvas:focus { outline: none; box-shadow: none; }
