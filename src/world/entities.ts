@@ -2,7 +2,7 @@ import { ACTIVITY_LABEL, HALLS, HallMap, INDOOR, OUTDOOR, Room, type Activity, t
 import { findPath } from './path';
 import { hash, rng } from './pixel';
 import { charSheet, lookFromId, type CharSheet, type Facing, type Look } from './sprites';
-import { hallDisplayAt, isCyber } from './theme';
+import { hallDisplayAt, isCyber, isStarWars } from './theme';
 
 /** Personnage qui marche sur la grille : position continue (en tuiles), chemin, animation. */
 export class Walker {
@@ -171,7 +171,7 @@ export class Villager extends Walker {
   get place() {
     if (this.where === this.home) return 'chez soi';
     if (this.where instanceof HallMap) return hallDisplayAt(this.where.kind, HALLS[this.where.kind].at);
-    return isCyber() ? 'dans le quartier' : 'au village';
+    return isCyber() ? 'dans le quartier' : isStarWars() ? 'à l’avant-poste' : 'au village';
   }
 
   private pickActivity(): Activity {

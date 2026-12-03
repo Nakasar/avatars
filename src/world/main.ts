@@ -12,7 +12,7 @@ import { Renderer } from './render';
 import { loadResources, NO_RESOURCES, toolVariant, type OrgResources, type Resource } from './resources';
 import { ResourcePanel } from './respanel';
 import { charSheet, lookFromId } from './sprites';
-import { getTheme, hallDisplayName, initTheme, isCyber, setTheme, themeInfo, WORLD_THEMES, type WorldTheme } from './theme';
+import { getTheme, hallDisplayName, initTheme, isCyber, isStarWars, setTheme, themeInfo, WORLD_THEMES, type WorldTheme } from './theme';
 
 /**
  * /world : le village. On se connecte à une organisation Breign (même session que l'avatar),
@@ -846,7 +846,9 @@ $('res-btn').addEventListener('click', () =>
   toast(
     isCyber()
       ? 'Au nord de la place : le cyber-labo (outils), le datacenter (bases de connaissance), la tour de contrôle (automatisations) et le cyber-bar (projets). Au sud : le dépôt cargo (fichiers produits) et votre appartement, avec son terminal de messagerie.'
-      : 'Au nord de la place : la forge (outils), la bibliothèque (bases de connaissance), la mairie (automatisations) et l’espace de travail (projets). Au sud : l’entrepôt (fichiers produits) et votre maison, avec sa boîte aux lettres.',
+      : isStarWars()
+        ? 'Au nord de la place : l’atelier droïde (outils), les archives Jedi (bases de connaissance), le poste de commandement (automatisations) et la cantina (projets). Au sud : le hangar cargo (fichiers produits) et votre ferme d’humidité, avec son droïde de messagerie Holonet.'
+        : 'Au nord de la place : la forge (outils), la bibliothèque (bases de connaissance), la mairie (automatisations) et l’espace de travail (projets). Au sud : l’entrepôt (fichiers produits) et votre maison, avec sa boîte aux lettres.',
     9000,
   ),
 );
@@ -867,6 +869,7 @@ function applyTheme(next: WorldTheme) {
   renderer.invalidateTheme();
   syncThemeUI();
   if (!$('roster').hidden) renderRoster();
+  if (!$('arrange').hidden) renderArrange();
 }
 
 document.querySelectorAll<HTMLButtonElement>('[data-theme-opt]').forEach((btn) => {

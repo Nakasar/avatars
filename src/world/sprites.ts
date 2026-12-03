@@ -60,7 +60,33 @@ import {
 } from './interiors';
 import { Ground, TH, TW, type TileMap, type WorldObject } from './map';
 import { canvas, disc, ellipse, fillPoly, hash, line, mirror, mixHex, outline, px, rng, shade, tone, type Ctx, type Pt } from './pixel';
-import { getTheme, isCyber } from './theme';
+import { starwarsBuildingSprite } from './starwarsbuildings';
+import {
+  starwarsBarback,
+  starwarsBarcounter,
+  starwarsBed,
+  starwarsBrazier,
+  starwarsCauldron,
+  starwarsChair,
+  starwarsCounter,
+  starwarsDais,
+  starwarsDesk,
+  starwarsFloorSlabColors,
+  starwarsFurnace,
+  starwarsHearth,
+  starwarsInteriorWall,
+  starwarsLongtable,
+  starwarsMaptable,
+  starwarsOrrery,
+  starwarsPlant,
+  starwarsProp,
+  starwarsShelf,
+  starwarsStation,
+  starwarsStool,
+  starwarsTable,
+  starwarsVault,
+} from './starwarsinteriors';
+import { getTheme, isCyber, isStarWars } from './theme';
 
 /**
  * Tous les visuels du village, dessinés par programme : tuiles, décor, bâtiments médiévaux-fantastiques,
@@ -235,8 +261,144 @@ function cyberGroundTile(g: Ground, tint: number, seed: number) {
   return c;
 }
 
+function starwarsGroundTile(g: Ground, tint: number, seed: number) {
+  const [c, ctx] = canvas(TW, TH);
+  const R = rng(seed);
+  const desert = ['#d6aa6e', '#dfb57a', '#cca064'];
+  const swFloors = ['#7b7f87', '#6c727d', '#8c8375', '#767a82'];
+  const swRugs: Array<[string, string, string]> = [
+    ['#8f3828', '#e86f2c', '#f0c040'],
+    ['#1d4d63', '#38d4ff', '#bff6ff'],
+    ['#265c55', '#38e882', '#f0c040'],
+    ['#6e4c2e', '#f0c040', '#fce6a6'],
+    ['#54374f', '#e86f2c', '#f0c040'],
+  ];
+  const base =
+    g === Ground.Floor ? (tint === 4 ? '#2c323d' : tint === 6 ? '#2a334a' : tint === 7 ? '#e6decb' : tint === 8 ? '#c7b897' : tint === 5 ? '#b37a52' : swFloors[tint % swFloors.length]) :
+    g === Ground.Rug ? swRugs[tint % swRugs.length][0] :
+    g === Ground.Mat ? '#323a47' :
+    g === Ground.Grass ? desert[tint % desert.length] :
+    g === Ground.Path ? '#b08b63' :
+    g === Ground.Plaza ? (tint === 5 ? '#43464d' : '#85847e') :
+    g === Ground.Sand ? '#ebd09a' :
+    g === Ground.Soil ? '#7a593c' : '#268cb0';
+  diamond((x, y) => px(ctx, x, y, base));
+
+  if (g === Ground.Grass) {
+    // Dunes & sable de Tatooine balafré par le vent.
+    diamond((x, y) => {
+      const r = R();
+      const wave = (x - 2 * y + 64) % 12;
+      if (wave === 0 && r < 0.45) px(ctx, x, y, tone(base, -0.1));
+      else if (wave === 1 && r < 0.35) px(ctx, x, y, tone(base, 0.1));
+      else if (r < 0.04) px(ctx, x, y, tone(base, -0.15));
+      else if (r < 0.07) px(ctx, x, y, tone(base, 0.14));
+    });
+  } else if (g === Ground.Path) {
+    // Piste battue du spatioport avec plaques de duracier usées.
+    diamond((x, y) => {
+      const r = R();
+      const u = (x + 2 * y) % 16;
+      if (u === 0 && r < 0.5) px(ctx, x, y, '#876d50');
+      else if (r < 0.06) px(ctx, x, y, tone(base, -0.16));
+      else if (r < 0.1) px(ctx, x, y, '#cbb08a');
+    });
+  } else if (g === Ground.Plaza) {
+    // Aire d'atterrissage en duracier à dalles octogonales & repères ambre (ou sol d'atelier droïde).
+    const workshop = tint === 5;
+    diamond((x, y) => {
+      const u = (x + 2 * y) % 8, v = (x - 2 * y + 64) % 8;
+      if (u === 0 || v === 0) px(ctx, x, y, workshop ? '#26292e' : '#575854');
+      else if (u === 4 && v === 4) px(ctx, x, y, workshop ? '#d9762b' : '#d69738');
+      else if (u === 1 || v === 1) px(ctx, x, y, tone(base, 0.14));
+      else if (R() < 0.05) px(ctx, x, y, tone(base, -0.1));
+    });
+  } else if (g === Ground.Sand) {
+    // Sable fin d'oasis.
+    diamond((x, y) => {
+      const r = R();
+      if (r < 0.05) px(ctx, x, y, tone(base, -0.1));
+      else if (r < 0.1) px(ctx, x, y, tone(base, 0.12));
+    });
+  } else if (g === Ground.Soil) {
+    // Sillons de ferme d'humidité avec fins canaux de condensation bleus.
+    diamond((x, y) => {
+      const s = (x - 2 * y + 64) % 6;
+      if (s === 0) px(ctx, x, y, '#389fc2');
+      else if (s === 3) px(ctx, x, y, '#593e28');
+    });
+  } else if (g === Ground.Floor && tint === 4) {
+    // Pont impérial brillant en damier obsidienne & gris acier (Poste de commandement).
+    diamond((x, y) => {
+      const a = Math.floor((x + 2 * y) / 16), b = Math.floor((x - 2 * y + 64) / 16);
+      const u = (x + 2 * y) % 16, v = (x - 2 * y + 64) % 16;
+      const col = (a + b) % 2 === 0 ? '#232833' : '#5f6b7d';
+      px(ctx, x, y, u === 0 || v === 0 ? '#141820' : col);
+    });
+  } else if (g === Ground.Floor && tint === 6) {
+    // Dallage bleu nuit incrusté d'or du Temple Jedi (Archives Jedi).
+    diamond((x, y) => {
+      const u = (x + 2 * y) % 16, v = (x - 2 * y + 64) % 16;
+      if (u === 0 || v === 0) px(ctx, x, y, '#191f30');
+      else if (u === 8 && v === 8) px(ctx, x, y, '#f0c040');
+      else if (u === 8 || v === 8) px(ctx, x, y, '#3b4a6e');
+    });
+  } else if (g === Ground.Floor && tint === 7) {
+    // Carrelage crème & bleu céleste de Naboo (Domaine / Cuisine).
+    diamond((x, y) => {
+      const a = Math.floor((x + 2 * y) / 8), b = Math.floor((x - 2 * y + 64) / 8);
+      const u = (x + 2 * y) % 8, v = (x - 2 * y + 64) % 8;
+      const col = (a + b) % 2 === 0 ? '#eee6d4' : '#7ea8c4';
+      px(ctx, x, y, u === 0 || v === 0 ? '#6e7f8c' : col);
+    });
+  } else if (g === Ground.Floor && tint === 8) {
+    // Dalles grès & mousse d'oasis (Conservatoire Naboo).
+    diamond((x, y) => {
+      const u = (x + 2 * y) % 8, v = (x - 2 * y + 64) % 8;
+      if (u === 0 || v === 0) px(ctx, x, y, R() < 0.45 ? '#3d8f62' : '#7a705e');
+      else px(ctx, x, y, (u + v) % 2 ? '#cfc0a1' : '#bfa986');
+    });
+  } else if (g === Ground.Floor && tint === 5) {
+    // Grès terracotta de la Cantina.
+    diamond((x, y) => {
+      const a = Math.floor((x + 2 * y) / 8), b = Math.floor((x - 2 * y + 64) / 8);
+      const u = (x + 2 * y) % 8, v = (x - 2 * y + 64) % 8;
+      const col = (a + b) % 2 === 0 ? '#c48a5c' : '#ad7247';
+      px(ctx, x, y, u === 0 || v === 0 ? '#734a2d' : col);
+    });
+  } else if (g === Ground.Floor) {
+    // Plaques de pont de vaisseau / duracier brossé.
+    diamond((x, y) => {
+      const u = (x - 2 * y + 64) % 8, lane = Math.floor((x - 2 * y + 64) / 8);
+      if (u === 0) px(ctx, x, y, tone(base, -0.26));
+      else if (u === 1) px(ctx, x, y, tone(base, 0.12));
+      else if (lane % 2 === 0) px(ctx, x, y, tone(base, 0.04));
+    });
+  } else if (g === Ground.Rug) {
+    // Tapis tissé de la Bordure Extérieure à bordure dorée / holo.
+    const [, trim, hi] = swRugs[tint % swRugs.length];
+    diamond((x, y) => {
+      const u = (x + 2 * y) % 8, v = (x - 2 * y + 64) % 8;
+      const edge = Math.min(y, TH - 1 - y);
+      if (edge < 1) px(ctx, x, y, trim);
+      else if (u === 4 && v === 4) px(ctx, x, y, hi);
+      else if (u === 0 || v === 0) px(ctx, x, y, tone(trim, -0.4));
+    });
+  } else if (g === Ground.Mat) {
+    // Seuil de sas blindé à chevrons ambre & bleu holo.
+    diamond((x, y) => {
+      const edge = Math.min(y, TH - 1 - y);
+      if (edge < 1) px(ctx, x, y, '#f0c040');
+      else if (edge === 1) px(ctx, x, y, '#38d4ff');
+      else if ((x + 2 * y) % 4 < 2) px(ctx, x, y, '#4a5566');
+    });
+  }
+  return c;
+}
+
 function groundTile(g: Ground, tint: number, seed: number) {
   if (isCyber()) return cyberGroundTile(g, tint, seed);
+  if (isStarWars()) return starwarsGroundTile(g, tint, seed);
   const [c, ctx] = canvas(TW, TH);
   const R = rng(seed);
   const rugPal = RUGS[tint % RUGS.length];
@@ -398,7 +560,7 @@ function groundTile(g: Ground, tint: number, seed: number) {
   return c;
 }
 
-/** Fleurs sauvages / touffes (médiéval) ou micro-détails néon/câbles urbains (cyberpunk). */
+/** Fleurs sauvages (médiéval), micro-détails néon (cyberpunk) ou cailloux/touffes du désert (Star Wars). */
 function drawDecor(ctx: Ctx, cx: number, cy: number, kind: number, R: () => number) {
   if (isCyber()) {
     if (kind === 5) {
@@ -411,6 +573,23 @@ function drawDecor(ctx: Ctx, cx: number, cy: number, kind: number, R: () => numb
     const col = cols[(kind - 1) % cols.length];
     px(ctx, cx - 2, cy, '#161c2b', 4, 2);
     px(ctx, cx - 1, cy - 1, col, 2, 1);
+    return;
+  }
+  if (isStarWars()) {
+    if (kind === 5) {
+      // Touffe sèche du désert.
+      px(ctx, cx - 2, cy, '#8c7648', 1, 1);
+      px(ctx, cx - 1, cy - 1, '#a68c56', 1, 2);
+      px(ctx, cx, cy - 2, '#bfa56b', 1, 2);
+      px(ctx, cx + 1, cy - 1, '#9c8350', 1, 1);
+      return;
+    }
+    // Petits galets de grès ou débris métalliques ensablés.
+    const cols = ['#b58555', '#9e7248', '#6d7580', '#cfa26d'];
+    const col = cols[(kind - 1) % cols.length];
+    px(ctx, cx - 2, cy, '#8c653e', 3, 2);
+    px(ctx, cx - 2, cy - 1, col, 2, 1);
+    if (R() < 0.35) px(ctx, cx + 2, cy + 1, '#e6c592', 2, 1);
     return;
   }
   if (kind === 5) {
@@ -450,7 +629,14 @@ export function bakeGround(map: TileMap) {
   const cache = new Map<string, HTMLCanvasElement>();
   const R = rng(99);
   const cyber = isCyber();
-  const [slabL, slabR] = map.outdoor ? ['', ''] : cyber ? cyberFloorSlabColors() : floorSlabColors(wallTone);
+  const sw = isStarWars();
+  const [slabL, slabR] = map.outdoor
+    ? ['', '']
+    : cyber
+      ? cyberFloorSlabColors()
+      : sw
+        ? starwarsFloorSlabColors()
+        : floorSlabColors(wallTone);
   const thick = 6;
   const isFloor = (x: number, y: number) => map.inside(x, y) && map.ground[map.idx(x, y)] !== Ground.Void;
 
@@ -467,8 +653,9 @@ export function bakeGround(map: TileMap) {
       ctx.drawImage(t, sx, sy);
       if (map.decor[i]) drawDecor(ctx, sx + TW / 2, sy + TH / 2, map.decor[i], R);
       if (!cyber && (g === Ground.Path || g === Ground.Sand || g === Ground.Plaza) && map.outdoor && R() < 0.6) {
-        if (map.g(x, y - 1) === Ground.Grass) for (let k = 0; k < 3; k++) px(ctx, sx + 18 + k * 4, sy + 1 + k * 2, GRASS[map.tint[i]]);
-        if (map.g(x - 1, y) === Ground.Grass) for (let k = 0; k < 3; k++) px(ctx, sx + 13 - k * 4, sy + 1 + k * 2, GRASS[map.tint[i]]);
+        const edgeCol = sw ? '#d6aa6e' : GRASS[map.tint[i]];
+        if (map.g(x, y - 1) === Ground.Grass) for (let k = 0; k < 3; k++) px(ctx, sx + 18 + k * 4, sy + 1 + k * 2, edgeCol);
+        if (map.g(x - 1, y) === Ground.Grass) for (let k = 0; k < 3; k++) px(ctx, sx + 13 - k * 4, sy + 1 + k * 2, edgeCol);
       }
       if (!map.outdoor) {
         // Tranche 3D du plancher sur chaque bord avant qui donne sur le vide (épouse les formes en L/T/croix).
@@ -477,12 +664,12 @@ export function bakeGround(map: TileMap) {
         const pR: Pt = [sx + TW, sy + TH / 2];
         if (!isFloor(x, y + 1)) {
           fillPoly(ctx, [pL, pB, [pB[0], pB[1] + thick], [pL[0], pL[1] + thick]], slabL);
-          line(ctx, pL[0], pL[1], pB[0], pB[1], cyber ? '#00a8c7' : tone(slabL, 0.25));
+          line(ctx, pL[0], pL[1], pB[0], pB[1], cyber ? '#00a8c7' : sw ? '#d4a644' : tone(slabL, 0.25));
           line(ctx, pL[0], pL[1] + thick, pB[0], pB[1] + thick, '#080b12');
         }
         if (!isFloor(x + 1, y)) {
           fillPoly(ctx, [pB, pR, [pR[0], pR[1] + thick], [pB[0], pB[1] + thick]], slabR);
-          line(ctx, pB[0], pB[1], pR[0], pR[1], cyber ? '#007a96' : tone(slabR, 0.2));
+          line(ctx, pB[0], pB[1], pR[0], pR[1], cyber ? '#007a96' : sw ? '#9e782c' : tone(slabR, 0.2));
           line(ctx, pB[0], pB[1] + thick, pR[0], pR[1] + thick, '#080b12');
         }
       }
@@ -490,15 +677,19 @@ export function bakeGround(map: TileMap) {
   return { img: c, ox };
 }
 
-/** Tuile d'eau animée : étang médiéval ou bassin néon cyberpunk aux reflets cyan/magenta. */
+/** Tuile d'eau animée : étang médiéval, bassin néon cyberpunk ou oasis/réservoir d'humidité Star Wars. */
 export function drawWater(ctx: Ctx, sx: number, sy: number, x: number, y: number, t: number, map: TileMap) {
   const landN = map.g(x, y - 1) !== Ground.Water, landW = map.g(x - 1, y) !== Ground.Water;
   const deep = !landN && !landW && map.g(x + 1, y) === Ground.Water && map.g(x, y + 1) === Ground.Water;
   const cyber = isCyber();
+  const sw = isStarWars();
   diamond((u, v) => {
-    let c = cyber ? (deep ? '#0e1730' : '#152242') : deep ? '#276da8' : '#327fc0';
-    if ((landN && u >= 16 && v <= (u - 16) / 2 + 2) || (landW && u < 16 && v <= (15 - u) / 2 + 2)) c = cyber ? '#090f22' : '#1d5285';
-    else if ((landN && u >= 16 && v <= (u - 16) / 2 + 3) || (landW && u < 16 && v <= (15 - u) / 2 + 3)) c = cyber ? '#279db8' : '#5ea5db';
+    let c = cyber ? (deep ? '#0e1730' : '#152242') : sw ? (deep ? '#1b7394' : '#2591b5') : deep ? '#276da8' : '#327fc0';
+    if ((landN && u >= 16 && v <= (u - 16) / 2 + 2) || (landW && u < 16 && v <= (15 - u) / 2 + 2)) {
+      c = cyber ? '#090f22' : sw ? '#15546e' : '#1d5285';
+    } else if ((landN && u >= 16 && v <= (u - 16) / 2 + 3) || (landW && u < 16 && v <= (15 - u) / 2 + 3)) {
+      c = cyber ? '#279db8' : sw ? '#62cbe0' : '#5ea5db';
+    }
     px(ctx, sx + u, sy + v, c);
   });
   const h = hash(`${x}:${y}`);
@@ -506,7 +697,11 @@ export function drawWater(ctx: Ctx, sx: number, sy: number, x: number, y: number
   const R = rng(hash(`${x},${y},${k % 6}`));
   for (let i = 0; i < 2; i++) {
     const u = 8 + Math.floor(R() * 16), v = 4 + Math.floor(R() * 8);
-    const col = cyber ? (i === 0 ? '#00e5ff' : '#ff2e93') : i === 0 ? '#93d1f7' : '#6cb4e8';
+    const col = cyber
+      ? (i === 0 ? '#00e5ff' : '#ff2e93')
+      : sw
+        ? (i === 0 ? '#a8f2ff' : '#58c9e0')
+        : i === 0 ? '#93d1f7' : '#6cb4e8';
     px(ctx, sx + u, sy + v, col, 3, 1);
   }
   if (h % 13 === 0 && !landN && !landW) {
@@ -515,6 +710,10 @@ export function drawWater(ctx: Ctx, sx: number, sy: number, x: number, y: number
       // Balise flottante lumineuse sur le bassin.
       ellipse(ctx, lx, ly, 3, 1, '#2a3347');
       px(ctx, lx - 1, ly - 1, h % 26 === 0 ? '#ff2e93' : '#00e5ff', 2, 1);
+    } else if (sw) {
+      // Sonde collectrice d'humidité flottante sur l'oasis !
+      ellipse(ctx, lx, ly, 3, 1, '#586270');
+      px(ctx, lx - 1, ly - 1, h % 26 === 0 ? '#f0c040' : '#38d4ff', 2, 1);
     } else {
       ellipse(ctx, lx, ly, 3, 1, '#3f8a42');
       px(ctx, lx - 1, ly, '#67b553', 2, 1);
@@ -545,11 +744,69 @@ export function objectSprite(o: WorldObject, map: TileMap): Sprite {
   if (o.kind === 'fence') {
     const m = (map.isFence(o.x + 1, o.y) ? 1 : 0) | (map.isFence(o.x - 1, o.y) ? 2 : 0) | (map.isFence(o.x, o.y + 1) ? 4 : 0) | (map.isFence(o.x, o.y - 1) ? 8 : 0);
     key += `:${m}`;
-    if (!sprites.has(key)) sprites.set(key, theme === 'cyberpunk' ? cyberFence(m) : fence(m));
+    if (!sprites.has(key)) {
+      sprites.set(key, theme === 'cyberpunk' ? cyberFence(m) : theme === 'starwars' ? starwarsFence(m) : fence(m));
+    }
     return sprites.get(key)!;
   }
   let s = sprites.get(key);
   if (s) return s;
+
+  if (theme === 'starwars') {
+    switch (o.kind) {
+      case 'tree': s = starwarsTree(o.variant, false); break;
+      case 'apple': s = starwarsTree(o.variant, true); break;
+      case 'pine': s = starwarsPine(o.variant); break;
+      case 'bush': s = starwarsBush(o.variant); break;
+      case 'rock': s = starwarsRock(o.variant); break;
+      case 'house': s = starwarsBuildingSprite('house', o.variant, o.door ?? 'y'); break;
+      case 'forge': s = starwarsBuildingSprite('forge', o.variant, o.door ?? 'x'); break;
+      case 'library': s = starwarsBuildingSprite('library', o.variant, o.door ?? 'y'); break;
+      case 'townhall': s = starwarsBuildingSprite('townhall', o.variant, o.door ?? 'x'); break;
+      case 'warehouse': s = starwarsBuildingSprite('warehouse', o.variant, o.door ?? 'x'); break;
+      case 'workspace': s = starwarsBuildingSprite('workspace', o.variant, o.door ?? 'x'); break;
+      case 'home': s = starwarsBuildingSprite('home', o.variant, o.door ?? 'y'); break;
+      case 'mailbox': s = starwarsMailbox(o.variant); break;
+      case 'well': s = starwarsFountain(); break;
+      case 'stall': s = starwarsStall(o.variant); break;
+      case 'lamp': s = starwarsLamp(); break;
+      case 'crop': s = starwarsCrop(o.variant); break;
+      case 'bench': s = starwarsBench(); break;
+      case 'sign': s = starwarsSign(); break;
+      case 'wall': s = starwarsInteriorWall(o.side ?? 'x', o.variant, wallTone); break;
+      case 'shelf': s = starwarsShelf(o.variant); break;
+      case 'hearth': s = starwarsHearth(); break;
+      case 'counter': s = starwarsCounter(); break;
+      case 'desk': s = starwarsDesk(o.variant); break;
+      case 'bed': s = starwarsBed(o.variant); break;
+      case 'table': s = starwarsTable(o.variant); break;
+      case 'plant': s = starwarsPlant(o.variant); break;
+      case 'furnace': s = starwarsFurnace(o.variant); break;
+      case 'anvil': s = starwarsProp('anvil', o.variant); break;
+      case 'rack': s = starwarsProp('rack', o.variant); break;
+      case 'orrery': s = starwarsOrrery(); break;
+      case 'maptable': s = starwarsMaptable(); break;
+      case 'dais': s = starwarsDais(); break;
+      case 'barrel': s = starwarsProp('barrel', o.variant); break;
+      case 'chest': s = starwarsProp('chest', o.variant); break;
+      case 'chair': s = starwarsChair(o.variant); break;
+      case 'brazier': s = starwarsBrazier(o.variant); break;
+      case 'cauldron': s = starwarsCauldron(o.variant); break;
+      case 'books': s = starwarsProp('books', o.variant); break;
+      case 'barback': s = starwarsBarback(o.variant); break;
+      case 'vault': s = starwarsVault(); break;
+      case 'stool': s = starwarsStool(o.variant); break;
+      case 'longtable': s = starwarsLongtable(o.variant); break;
+      case 'barcounter': s = starwarsBarcounter(o.variant); break;
+      case 'board': s = starwarsStation('board', o.variant); break;
+      case 'crates': s = starwarsStation('crates', o.variant); break;
+      case 'kanban': s = starwarsStation('kanban', o.variant); break;
+      case 'workbench': s = starwarsStation('workbench', o.variant); break;
+      case 'lectern': s = starwarsStation('lectern', o.variant); break;
+    }
+    sprites.set(key, s!);
+    return s!;
+  }
 
   if (theme === 'cyberpunk') {
     switch (o.kind) {
@@ -869,6 +1126,252 @@ function cyberMailbox(variant: number): Sprite {
   }
   outline(c, '#0a0d16');
   return { img: c, ax: cx, ay: base };
+}
+
+// ------------------------------------------------------------------ Accessoires extérieurs Star Wars
+
+function starwarsTree(variant: number, fruits: boolean): Sprite {
+  // Palmier d'oasis / arbre de Batuu (et fruitier Meiloorun si `fruits`).
+  const [c, ctx] = canvas(38, 52);
+  const cx = 19, base = 44;
+  shadowAt(ctx, cx, base, 11, 5);
+  // Vasque en pierre sable cerclée de bronze.
+  px(ctx, cx - 7, base - 5, '#b88f63', 14, 5);
+  px(ctx, cx - 7, base - 4, '#d9b584', 14, 1);
+  // Tronc de palmier annelé légèrement courbé.
+  const lean = variant % 2 ? 1 : -1;
+  for (let i = 0; i < 18; i++) {
+    const tx = cx - 2 + Math.round((i / 18) * lean * 2);
+    const col = i % 3 === 0 ? '#785638' : '#9c734c';
+    px(ctx, tx, base - 6 - i, col, 4, 1);
+    px(ctx, tx, base - 6 - i, tone(col, 0.14), 1, 1);
+  }
+  const topX = cx + lean * 2, topY = base - 25;
+  // Palmes rayonnantes en éventail !
+  const dark = '#2a6343', mid = '#3f8a59', hi = '#73bd74';
+  fillPoly(ctx, [[topX, topY], [topX - 15, topY + 2], [topX - 10, topY - 4]], dark);
+  fillPoly(ctx, [[topX, topY], [topX + 15, topY + 2], [topX + 10, topY - 4]], dark);
+  fillPoly(ctx, [[topX, topY], [topX - 13, topY - 8], [topX - 4, topY - 10]], mid);
+  fillPoly(ctx, [[topX, topY], [topX + 13, topY - 8], [topX + 4, topY - 10]], mid);
+  fillPoly(ctx, [[topX, topY - 2], [topX - 7, topY - 13], [topX + 1, topY - 11]], hi);
+  fillPoly(ctx, [[topX, topY - 2], [topX + 8, topY - 12], [topX + 1, topY - 10]], hi);
+  fillPoly(ctx, [[topX, topY], [topX - 8, topY + 7], [topX - 2, topY + 3]], mid);
+  fillPoly(ctx, [[topX, topY], [topX + 8, topY + 7], [topX + 2, topY + 3]], mid);
+  if (fruits) {
+    // Fruits Meiloorun dorés/orangés sous les palmes !
+    for (const [dx, dy] of [[-4, 1], [3, 1], [-1, 3], [5, -1]] as const) {
+      px(ctx, topX + dx, topY + dy, '#e86f2c', 2, 2);
+      px(ctx, topX + dx, topY + dy, '#ffe280', 1, 1);
+    }
+  }
+  outline(c, '#1d1612');
+  return { img: c, ax: cx, ay: base };
+}
+
+function starwarsPine(variant: number): Sprite {
+  // Emblématique vaporateur d'humidité GX-8 de Tatooine !
+  const [c, ctx] = canvas(32, 54);
+  const cx = 16, base = 46;
+  shadowAt(ctx, cx, base, 9, 4);
+  // Socle métallique + jambes stabilisatrices.
+  px(ctx, cx - 6, base - 6, '#586270', 12, 6);
+  px(ctx, cx - 5, base - 10, '#788496', 10, 4);
+  // Mât central en duracier brossé.
+  px(ctx, cx - 2, base - 42, '#9ba6b5', 4, 32);
+  px(ctx, cx, base - 42, '#dce3ec', 1, 32);
+  // Ailettes de condensation et capteurs latéraux !
+  for (const [y, w] of [[base - 17, 7], [base - 25, 8], [base - 33, 6], [base - 39, 4]] as const) {
+    px(ctx, cx - w, y, '#464f5e', w * 2, 2);
+    px(ctx, cx - w + 1, y, '#b5c0cf', w * 2 - 2, 1);
+  }
+  // Voyant d'état lumineux + antenne sommitale.
+  px(ctx, cx - 1, base - 29, variant % 2 ? '#38d4ff' : '#f0c040', 2, 2);
+  px(ctx, cx, base - 48, '#b5c0cf', 1, 6);
+  px(ctx, cx - 1, base - 49, '#38d4ff', 3, 2);
+  outline(c, '#1d1612');
+  return { img: c, ax: cx, ay: base };
+}
+
+function starwarsBush(variant: number): Sprite {
+  // Agave / succulente du désert en rocaille de grès.
+  const [c, ctx] = canvas(26, 24);
+  const cx = 13, base = 18;
+  shadowAt(ctx, cx, base, 8, 3);
+  ellipse(ctx, cx, base - 2, 7, 3, '#b58d5e');
+  fillPoly(ctx, [[cx, base - 3], [cx - 8, base - 9], [cx - 2, base - 6]], '#3a7a5c');
+  fillPoly(ctx, [[cx, base - 3], [cx + 8, base - 9], [cx + 2, base - 6]], '#3a7a5c');
+  fillPoly(ctx, [[cx - 2, base - 4], [cx, base - 13], [cx + 2, base - 4]], '#5ba87f');
+  px(ctx, cx - 1, base - 13, variant % 2 ? '#e86f2c' : '#f0c040', 2, 2);
+  outline(c, '#1d1612');
+  return { img: c, ax: cx, ay: base };
+}
+
+function starwarsRock(variant: number): Sprite {
+  // Rocher de grès rougeâtre de Tatooine (ou caisse cargo ensablée).
+  const [c, ctx] = canvas(26, 24);
+  const cx = 13, base = 18;
+  shadowAt(ctx, cx, base, 8, 3);
+  if (variant % 2 === 1) {
+    px(ctx, cx - 7, base - 10, '#5a6370', 14, 10);
+    px(ctx, cx - 6, base - 9, '#8591a3', 12, 3);
+    px(ctx, cx - 5, base - 5, '#e86f2c', 10, 2);
+    px(ctx, cx - 2, base - 6, '#38d4ff', 3, 2);
+  } else {
+    fillPoly(ctx, [[cx - 8, base], [cx - 6, base - 9], [cx + 1, base - 12], [cx + 7, base - 7], [cx + 8, base]], '#b88354');
+    fillPoly(ctx, [[cx - 6, base - 9], [cx + 1, base - 12], [cx + 2, base - 4], [cx - 5, base - 3]], '#d6a370');
+    px(ctx, cx - 2, base - 10, '#ebd09a', 3, 2);
+  }
+  outline(c, '#1d1612');
+  return { img: c, ax: cx, ay: base };
+}
+
+function starwarsFountain(): Sprite {
+  // Fontaine d'oasis & Holoprojecteur Galactique au centre de la place !
+  const [c, ctx] = canvas(60, 62);
+  const cx = 30, base = 52;
+  shadowAt(ctx, cx, base, 22, 10);
+  ellipse(ctx, cx, base - 2, 21, 10, '#b58d5e');
+  ellipse(ctx, cx, base - 5, 19, 9, '#d9b88c');
+  ellipse(ctx, cx, base - 6, 15, 7, '#1d7599');
+  ellipse(ctx, cx, base - 6, 11, 5, '#38d4ff');
+  // Socle projecteur + planète / station holographique flottante !
+  px(ctx, cx - 5, base - 21, '#464f5e', 10, 15);
+  px(ctx, cx - 4, base - 19, '#f0c040', 8, 2);
+  ellipse(ctx, cx, base - 34, 15, 5, '#f0c040');
+  disc(ctx, cx, base - 35, 9, '#38d4ff');
+  disc(ctx, cx - 2, base - 37, 4, '#bff6ff');
+  disc(ctx, cx + 3, base - 37, 2, '#136085');
+  line(ctx, cx - 9, base - 34, cx + 9, base - 34, '#136085');
+  outline(c, '#1d1612');
+  return { img: c, ax: cx, ay: base };
+}
+
+function starwarsStall(variant: number): Sprite {
+  // Échoppe du bazar de Mos Espa (toile colorée + pièces droïdes & lait bleu !).
+  const [c, ctx] = canvas(58, 48);
+  const ox = 20, oy = 30;
+  const canopy = ['#c4452b', '#2c7d78', '#cf842b', '#7d466b'][variant % 4];
+  shadowAt(ctx, ox + 9, oy + 10, 22, 9);
+  fillPoly(ctx, [[ox - 12, oy + 4], [ox + 20, oy + 20], [ox + 34, oy + 12], [ox + 2, oy - 4]], '#cfa778');
+  fillPoly(ctx, [[ox - 12, oy - 4], [ox + 20, oy + 12], [ox + 20, oy + 20], [ox - 12, oy + 4]], '#b3895b');
+  // Poteaux métalliques & toile tendue rayée.
+  px(ctx, ox - 11, oy - 22, '#6d7787', 2, 20);
+  px(ctx, ox + 19, oy - 6, '#6d7787', 2, 20);
+  px(ctx, ox + 32, oy - 13, '#525b69', 2, 20);
+  fillPoly(ctx, [[ox - 14, oy - 22], [ox + 22, oy - 4], [ox + 35, oy - 12], [ox - 1, oy - 29]], canopy);
+  line(ctx, ox - 14, oy - 22, ox + 22, oy - 4, '#f0d8a8');
+  line(ctx, ox - 8, oy - 25, ox + 28, oy - 7, '#f0d8a8');
+  // Marchandises : pichets de lait bleu, épices ambre & pièces droïdes.
+  for (let k = 0; k < 4; k++) {
+    px(ctx, ox - 4 + k * 7, oy + k * 3, k % 2 ? '#38d4ff' : '#f0c040', 4, 3);
+  }
+  outline(c, '#1d1612');
+  return { img: c, ax: ox, ay: oy };
+}
+
+function starwarsLamp(): Sprite {
+  // Balise lumineuse de spatioport Batuu.
+  const [c, ctx] = canvas(22, 46);
+  const cx = 11, base = 39;
+  shadowAt(ctx, cx, base, 6, 3);
+  px(ctx, cx - 3, base - 5, '#586270', 6, 5);
+  px(ctx, cx - 1, base - 34, '#7d8899', 2, 29);
+  px(ctx, cx - 1, base - 34, '#a6b1c2', 7, 2);
+  px(ctx, cx + 3, base - 32, '#f0c040', 5, 7);
+  px(ctx, cx + 4, base - 31, '#fff5cc', 3, 5);
+  outline(c, '#1d1612');
+  return { img: c, ax: cx, ay: base };
+}
+
+function starwarsFence(mask: number): Sprite {
+  // Barrière périmétrique de spatioport (pylônes duracier + barre énergétique).
+  const [c, ctx] = canvas(34, 28);
+  const cx = 17, base = 21;
+  px(ctx, cx - 2, base - 12, '#5c6675', 4, 12);
+  px(ctx, cx - 1, base - 13, '#f0c040', 2, 2);
+  const rail = (dx: number, dy: number) => {
+    line(ctx, cx, base - 9, cx + dx, base - 9 + dy, '#38d4ff');
+    line(ctx, cx, base - 5, cx + dx, base - 5 + dy, '#d49a3a');
+  };
+  if (mask & 1) rail(16, 8);
+  if (mask & 2) rail(-16, -8);
+  if (mask & 4) rail(-16, 8);
+  if (mask & 8) rail(16, -8);
+  outline(c, '#1d1612');
+  return { img: c, ax: cx, ay: base };
+}
+
+function starwarsCrop(variant: number): Sprite {
+  // Dômes hydroponiques de ferme d'humidité.
+  const [c, ctx] = canvas(24, 24);
+  const cx = 12, base = 18;
+  const col = ['#5eb86c', '#38d4ff', '#f0c040'][variant % 3];
+  px(ctx, cx - 6, base - 5, '#786652', 12, 5);
+  for (const dx of [-4, 0, 4]) {
+    px(ctx, cx + dx - 1, base - 11, '#3b5c4d', 3, 6);
+    px(ctx, cx + dx, base - 10, col, 1, 4);
+  }
+  outline(c, '#1d1612');
+  return { img: c, ax: cx, ay: base };
+}
+
+function starwarsBench(): Sprite {
+  const [c, ctx] = canvas(28, 22);
+  const cx = 14, base = 16;
+  shadowAt(ctx, cx, base, 9, 4);
+  px(ctx, cx - 8, base - 7, '#b58d5e', 16, 5);
+  px(ctx, cx - 8, base - 7, '#e3c79b', 16, 1);
+  px(ctx, cx - 7, base - 2, '#586270', 2, 3);
+  px(ctx, cx + 5, base - 2, '#586270', 2, 3);
+  outline(c, '#1d1612');
+  return { img: c, ax: cx, ay: base };
+}
+
+function starwarsSign(): Sprite {
+  // Borne directionnelle Aurebesh lumineuse.
+  const [c, ctx] = canvas(26, 36);
+  const cx = 13, base = 30;
+  shadowAt(ctx, cx, base, 6, 3);
+  px(ctx, cx - 1, base - 18, '#6d7787', 2, 18);
+  px(ctx, cx - 8, base - 28, '#28303d', 16, 11);
+  px(ctx, cx - 8, base - 28, '#f0c040', 16, 1);
+  px(ctx, cx - 8, base - 18, '#f0c040', 16, 1);
+  px(ctx, cx - 6, base - 25, '#38d4ff', 10, 2);
+  px(ctx, cx - 6, base - 21, '#f0c040', 8, 2);
+  outline(c, '#1d1612');
+  return { img: c, ax: cx, ay: base };
+}
+
+function starwarsMailbox(variant: number): Sprite {
+  // Droïde astromécano de messagerie Holonet (style R2) projetant un hologramme si du courrier attend !
+  const [c, ctx] = canvas(26, 40);
+  const cx = 13, base = 34;
+  const unread = variant > 0;
+  shadowAt(ctx, cx, base, 7, 3);
+  // Jambes latérales blanches.
+  px(ctx, cx - 6, base - 10, '#cfd6df', 2, 10);
+  px(ctx, cx + 4, base - 10, '#cfd6df', 2, 10);
+  // Corps cylindrique blanc & bleu.
+  px(ctx, cx - 4, base - 14, '#eef2f6', 8, 12);
+  px(ctx, cx - 3, base - 12, '#2c6ec9', 6, 2);
+  px(ctx, cx - 2, base - 8, '#2c6ec9', 4, 3);
+  // Dôme argenté & capteur optique !
+  px(ctx, cx - 4, base - 19, '#b8c3d1', 8, 5);
+  px(ctx, cx - 3, base - 21, '#dce3ec', 6, 2);
+  px(ctx, cx - 3, base - 18, '#2c6ec9', 6, 2);
+  px(ctx, cx - 1, base - 19, '#181c24', 2, 2);
+  px(ctx, cx + 2, base - 17, unread ? '#ff4d38' : '#38d4ff', 1, 1);
+  // Enveloppe holographique bleue projetée au-dessus du dôme quand un message attend !
+  if (unread) {
+    line(ctx, cx, base - 21, cx - 4, base - 27, '#38d4ff');
+    line(ctx, cx, base - 21, cx + 4, base - 27, '#38d4ff');
+    px(ctx, cx - 5, base - 33, '#38d4ff', 10, 6);
+    px(ctx, cx - 4, base - 32, '#bff6ff', 8, 4);
+    line(ctx, cx - 4, base - 32, cx, base - 29, '#1d7599');
+    line(ctx, cx + 4, base - 32, cx, base - 29, '#1d7599');
+  }
+  outline(c, '#1d1612');
+  return { img: c, ax: cx, ay: base - TH / 2 };
 }
 
 function shadowAt(ctx: Ctx, cx: number, cy: number, rx: number, ry: number) {
