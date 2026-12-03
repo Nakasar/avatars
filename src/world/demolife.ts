@@ -72,7 +72,10 @@ export class DemoLife implements LifeSource {
         fn();
       }
     };
-    if (c !== this.cycleSeen) this.cycleSeen = c;
+    if (c !== this.cycleSeen) {
+      this.cycleSeen = c;
+      this.prune(c);
+    }
     const now = new Date();
     once('tao-run', 8, () => this.runs.push(run(`tao-${c}`, 'demo-auto-tournee', 'Tournée du courrier', 'demo-tao', 'Tao', 'running', now)));
     once('tao-end', 30, () => this.finish(`tao-${c}`, 'success', 'Tournée faite : 9 lettres, 2 colis (démo).'));
@@ -133,6 +136,15 @@ export class DemoLife implements LifeSource {
   }
 
   // ------------------------------------------------------------------
+  /** Nouveau cycle : on ne garde que le récent, pour que la démo ne grossisse pas sans fin. */
+  private prune(c: number) {
+    this.runs = this.runs.slice(-20);
+    this.meetings = this.meetings.slice(0, 4);
+    for (const id of [...this.segs.keys()]) if (!this.meetings.some((m) => m.id === id)) this.segs.delete(id);
+    for (const [k, list] of this.events) this.events.set(k, list.slice(-25));
+    for (const k of [...this.done]) if (Number(k.split(':')[0]) < c) this.done.delete(k);
+  }
+
   private setWork(agentId: string, ticket: Work['ticket'], project: Work['project'], state: string, note?: string) {
     this.work = this.work.filter((w) => !(w.agentId === agentId && w.ticket.id === ticket.id));
     this.work.push({ agentId, ticket, project, state, note, at: Date.now() });

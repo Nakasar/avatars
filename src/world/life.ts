@@ -67,11 +67,17 @@ export interface Duty {
   meetingId?: string;
 }
 
+/** Une liste absente (`undefined`) n'a pas pu être lue : on garde alors la lecture précédente. */
 export interface LifeSnapshot {
-  atWork: AgentAtWorkUio[];
-  runs: AutomationRunUio[];
-  meetings: MeetingUio[];
+  atWork?: AgentAtWorkUio[];
+  runs?: AutomationRunUio[];
+  meetings?: MeetingUio[];
 }
+
+/** Taille des pages de l'API (agents au travail : 30 au plus ; fil d'un ticket ; transcription). */
+const AT_WORK_LIMIT = 30;
+const EVENTS_PAGE = 30;
+const SEGMENTS_PAGE = 100;
 
 /** D'où viennent les données : Breign, ou la démo. */
 export interface LifeSource {
@@ -87,28 +93,60 @@ export class BreignLife implements LifeSource {
   }
 
   async snapshot(): Promise<LifeSnapshot> {
-    const warn = <T>(what: string, v: T) => (e: unknown) => {
+    // Une liste en échec reste `undefined` : surtout pas « plus personne ne travaille ».
+    const warn = (what: string) => (e: unknown) => {
       console.warn(`[world] ${what} indisponible(s)`, e);
-      return v;
+      return undefined;
     };
     const [atWork, runs, meetings] = await Promise.all([
-      new TicketsApi(this.config).getAgentsAtWork(this.orgId, 50).catch(warn('agents au travail', [] as AgentAtWorkUio[])),
+      new TicketsApi(this.config).getAgentsAtWork(this.orgId, AT_WORK_LIMIT).catch(warn('agents au travail')),
       new ScheduledTasksApi(this.config)
         .listOrganizationAutomationRuns(this.orgId, undefined, undefined, undefined, undefined, undefined, 40)
         .then((l) => l.runs ?? [])
-        .catch(warn('exécutions d’automatisations', [] as AutomationRunUio[])),
-      new MeetingsApi(this.config).listMeetings(this.orgId, 10).catch(warn('réunions', [] as MeetingUio[])),
+        .catch(warn('exécutions d’automatisations')),
+      new MeetingsApi(this.config).listMeetings(this.orgId, 10).catch(warn('réunions')),
     ]);
     return { atWork, runs, meetings };
   }
 
-  ticketEvents(ticketId: string) {
-    return new TicketsApi(this.config).listTicketEvents(ticketId, 1, 30);
+  /** Dernière page connue du fil de chaque ticket : le fil va du plus ancien au plus récent. */
+  private readonly lastPage = new Map<string, number>();
+
+  /** Les événements récents d'un ticket : de la dernière page connue jusqu'à la fin du fil. */
+  async ticketEvents(ticketId: string) {
+    const api = new TicketsApi(this.config);
+    let page = this.lastPage.get(ticketId) ?? 1;
+    const out: TicketEventUio[] = [];
+    for (let i = 0; i < 20; i++) {
+      const list = await api.listTicketEvents(ticketId, page, EVENTS_PAGE);
+      if (!list.length && page > 1) {
+        page--;
+        break;
+      }
+      out.push(...list);
+      if (list.length < EVENTS_PAGE) break;
+      page++;
+    }
+    this.lastPage.set(ticketId, Math.max(1, page));
+    return out;
   }
 
   segments(meetingId: string, fromSeq?: number) {
-    return new MeetingsApi(this.config).listMeetingSegments(meetingId, fromSeq, 100);
+    return new MeetingsApi(this.config).listMeetingSegments(meetingId, fromSeq, SEGMENTS_PAGE);
   }
+}
+
+/** Tous les segments d'une réunion à partir de `from`, page après page (au plus 50 pages). */
+async function allSegments(src: LifeSource, meetingId: string, from?: number) {
+  const out: MeetingSegmentUio[] = [];
+  let next = from;
+  for (let i = 0; i < 50; i++) {
+    const list = (await src.segments(meetingId, next)).filter((s) => next === undefined || s.seq >= next).sort((a, b) => a.seq - b.seq);
+    out.push(...list);
+    if (list.length < SEGMENTS_PAGE) break;
+    next = list[list.length - 1].seq + 1;
+  }
+  return out;
 }
 
 const ms = (d: Date | string | null | undefined) => (d ? new Date(d).getTime() : 0);
@@ -137,11 +175,17 @@ export class OrgLife {
   private seen = new Set<string>();
   private states = new Map<string, string>();
   private live = new Set<string>();
+  /** Tickets dont le fil a déjà été lu une fois : la première lecture n'est que de l'historique. */
+  private knownTickets = new Set<string>();
+  /** Date du tour précédent : seul ce qui est plus récent est « frais » (animé). */
+  private prevTick = 0;
+  private running?: Promise<void>;
+  private again = false;
   private first = true;
   private ticks = 0;
   private stopped = false;
   /** Devoirs annoncés par une action faite ici (lancer une automatisation…), en attendant que Breign les montre. */
-  private expected: Array<{ duty: Duty; until: number }> = [];
+  private expected: Array<{ duty: Duty; until: number; at: number; confirmed?: boolean }> = [];
 
   constructor(
     private readonly src: LifeSource,
@@ -177,7 +221,8 @@ export class OrgLife {
 
   /** Annonce un devoir tout de suite, avant que Breign ne le confirme (au plus `ttl` ms). */
   expect(duty: Duty, ttl = 90_000) {
-    this.expected.push({ duty, until: Date.now() + ttl });
+    const now = Date.now();
+    this.expected.push({ duty, until: now + ttl, at: now });
     this.applyDuties();
   }
 
@@ -202,9 +247,9 @@ export class OrgLife {
   async transcript(meetingId: string) {
     const have = this.transcripts.get(meetingId);
     if (have) return have;
-    const list = (await this.src.segments(meetingId)).sort((a, b) => a.seq - b.seq);
-    this.transcripts.set(meetingId, list);
-    return list;
+    const list = await allSegments(this.src, meetingId);
+    if (!this.transcripts.has(meetingId)) this.transcripts.set(meetingId, list);
+    return this.transcripts.get(meetingId)!;
   }
 
   /** Événements depuis une date, du plus ancien au plus récent. */
@@ -212,23 +257,42 @@ export class OrgLife {
     return this.events.filter((e) => e.at > t).reverse();
   }
 
-  private async tick() {
-    let snap: LifeSnapshot;
+  /** Un tour à la fois : un tour demandé pendant un autre est joué juste après. */
+  private tick(): Promise<void> {
+    if (this.running) {
+      this.again = true;
+      return this.running;
+    }
+    this.running = (async () => {
+      do {
+        this.again = false;
+        await this.turn();
+      } while (this.again && !this.stopped);
+    })().finally(() => (this.running = undefined));
+    return this.running;
+  }
+
+  private async turn() {
+    let read: LifeSnapshot;
     try {
-      snap = await this.src.snapshot();
+      read = await this.src.snapshot();
     } catch (e) {
       console.warn('[world] vie de l’organisation indisponible', e);
       return;
     }
+    // Liste illisible ce tour-ci : la lecture précédente tient lieu d'état, sans rien comparer.
+    const snap = { atWork: read.atWork ?? this.atWork, runs: read.runs ?? this.last?.runs ?? [], meetings: read.meetings ?? this.meetings };
     const fresh = !this.first;
-    this.runs(snap.runs, fresh);
-    this.work(snap.atWork, fresh);
-    this.meets(snap.meetings, fresh);
+    const started = Date.now();
+    if (read.runs) this.runs(read.runs, fresh);
+    if (read.atWork) this.work(read.atWork, fresh);
+    if (read.meetings) this.meets(read.meetings, fresh);
     this.atWork = snap.atWork;
     this.meetings = snap.meetings;
     this.applyDuties(snap);
     // L'activité des tickets en cours : à chaque tour au début, puis un tour sur deux.
     if (this.first || this.ticks % 2 === 0) await this.tickets(snap.atWork, fresh);
+    this.prevTick = started;
     this.ticks++;
     if (this.first) {
       this.first = false;
@@ -237,8 +301,8 @@ export class OrgLife {
     }
   }
 
-  private last?: LifeSnapshot;
-  private applyDuties(snap = this.last) {
+  private last?: Required<LifeSnapshot>;
+  private applyDuties(snap: Required<LifeSnapshot> | undefined = this.last) {
     if (!snap) return;
     this.last = snap;
     const now = Date.now();
@@ -259,10 +323,17 @@ export class OrgLife {
         : `est bloqué sur ${t.key}${w.stateNote ? ` : ${cut(w.stateNote, 50)}` : ''}`;
       add({ kind, agentId: w.agentId, label, ticket: t, projectId: w.project?.id });
     }
-    for (const { duty } of this.expected) {
-      const have = out.get(duty.agentId) ?? [];
-      if (!have.some((d) => d.kind === duty.kind && (d.taskId ?? d.ticket?.id ?? d.meetingId) === (duty.taskId ?? duty.ticket?.id ?? duty.meetingId))) add(duty);
-    }
+    // Devoirs annoncés : gardés jusqu'à ce que Breign les montre, puis lâchés dès qu'il ne les montre plus.
+    const refOf = (d: Duty) => d.taskId ?? d.ticket?.id ?? d.meetingId;
+    this.expected = this.expected.filter((x) => {
+      const shown = (out.get(x.duty.agentId) ?? []).some((d) => d.kind === x.duty.kind && refOf(d) === refOf(x.duty));
+      if (shown) x.confirmed = true;
+      if (x.confirmed && !shown) return false;
+      // Automatisation déjà terminée depuis l'annonce (trop rapide pour être vue en cours).
+      if (x.duty.kind === 'automation' && snap.runs.some((r) => r.taskId === x.duty.taskId && String(r.status) !== 'running' && ms(r.finishedAt) >= x.at - 5_000)) return false;
+      if (!shown) add(x.duty);
+      return true;
+    });
     // Ordre de priorité : ce qui vous attend, puis réunion, automatisation, ticket.
     const rank: Record<DutyKind, number> = { waiting: 0, held: 1, meeting: 2, blocked: 3, automation: 4, ticket: 5 };
     for (const list of out.values()) list.sort((a, b) => rank[a.kind] - rank[b.kind]);
@@ -357,7 +428,11 @@ export class OrgLife {
           return;
         }
         const t = { id: w.ticket.id, key: w.ticket.key, title: w.ticket.title };
-        for (const e of [...list].sort((a, b) => ms(a.createdAt) - ms(b.createdAt))) this.ticketEvent(e, t, w, fresh);
+        // Premier fil lu pour ce ticket : son passé n'est que de l'historique, pas animé.
+        const known = this.knownTickets.has(t.id);
+        this.knownTickets.add(t.id);
+        const since = this.prevTick - 60_000;
+        for (const e of [...list].sort((a, b) => ms(a.createdAt) - ms(b.createdAt))) this.ticketEvent(e, t, w, fresh && known && ms(e.createdAt) >= since);
       }),
     );
   }
@@ -396,21 +471,20 @@ export class OrgLife {
       const from = have.length ? have[have.length - 1].seq + 1 : undefined;
       let list: MeetingSegmentUio[];
       try {
-        list = await this.src.segments(m.id, from);
+        // Toutes les pages jusqu'au présent : rien d'ancien ne passe pour de la parole en direct.
+        list = await allSegments(this.src, m.id, from);
       } catch (e) {
         console.warn('[world] transcription indisponible', e);
         continue;
       }
+      const wasLive = this.live.has(m.id);
+      this.live.add(m.id);
       const known = new Set(have.map((s) => s.seq));
       const add = list.filter((s) => !known.has(s.seq)).sort((a, b) => a.seq - b.seq);
       if (!add.length) continue;
-      const all = [...have, ...add].slice(-300);
-      this.transcripts.set(m.id, all);
+      this.transcripts.set(m.id, [...have, ...add].slice(-500));
       // À la première lecture, on ne rejoue pas toute la réunion en bulles.
-      if (!this.live.has(m.id)) {
-        this.live.add(m.id);
-        continue;
-      }
+      if (!wasLive) continue;
       for (const s of add) if (String(s.source) === 'agent' && s.text) this.onSpeech?.(m.agentId, s.text, m.id);
     }
   }

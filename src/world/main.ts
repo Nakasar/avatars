@@ -460,7 +460,9 @@ function animate(e: LifeEvent) {
   const now = performance.now() / 1000;
   if (e.kind === 'exchange') {
     const o = villagers.find((x) => x.agent.id === e.otherId);
-    if (!o || o === v || v.state === 'talk' || o.state === 'talk') return void v.say(`💬 @${o?.agent.name ?? '…'}`, 5, now, true);
+    // Déjà en rendez-vous (plusieurs mentions dans un même message) : une bulle suffit, personne n'attend seul.
+    const busy = (x: Villager) => x.state === 'talk' || Boolean(x.encounter && x.encounter.until > now);
+    if (!o || o === v || busy(v) || busy(o)) return void v.say(`💬 @${o?.agent.name ?? '…'}`, 5, now, true);
     // Un coin de la place, un peu à l'écart du puits : chacun son tour.
     const pairs = (village.spots.plaza ?? []).filter((s) => Math.hypot(s.x - 29.5, s.y - 29.5) > 3 && (village.spots.plaza ?? []).some((t) => t.x === s.x + 1 && t.y === s.y));
     if (!pairs.length) return void v.say(`💬 @${o.agent.name}`, 5, now, true);
@@ -876,6 +878,9 @@ addEventListener('keydown', (e) => {
   if (!playing) return;
   const t = e.target as HTMLElement;
   if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') return;
+  // Bouton ou lien qui a le focus (fiches, gazette…) : Entrée et Espace l'activent, pas le village.
+  if ((e.code === 'Enter' || e.code === 'Space' || e.code === 'NumpadEnter') && t.closest('button, a, [contenteditable]')) return;
+  if (e.key !== 'Escape' && !(e.code in MOVE) && t.closest('#res, #journal, #welcome, #chat, #roster, #follow')) return;
   if (arranger.active) {
     if (e.code in MOVE) {
       keys.add(e.code);

@@ -297,20 +297,23 @@ export function showMeeting(m: MeetingUio, v: Villager | undefined, ctx: CardCon
   log.className = 'meet-log';
   sec.append(log);
   body.append(sec);
-  let shown = 0;
+  /** Dernier segment affiché (par numéro, pas par position : la liste peut être écourtée en tête). */
+  let lastSeq = -Infinity;
   const render = async () => {
     if (!alive()) return void clearInterval(timer);
     let list;
     try {
       list = await ctx.life.transcript(m.id);
     } catch (e) {
-      if (!shown) log.replaceChildren(p(`Transcription indisponible : ${await describeError(e)}`, 'err'));
+      if (lastSeq === -Infinity) log.replaceChildren(p(`Transcription indisponible : ${await describeError(e)}`, 'err'));
       return;
     }
-    if (!alive() || list.length === shown) return;
+    if (!alive()) return;
     if (!list.length) return void log.replaceChildren(p(active ? 'Personne n’a encore parlé.' : 'Pas de transcription.', 'muted'));
-    if (!shown) log.replaceChildren();
-    for (const s of list.slice(shown)) {
+    const add = list.filter((s) => s.seq > lastSeq);
+    if (!add.length) return;
+    if (lastSeq === -Infinity) log.replaceChildren();
+    for (const s of add) {
       const li = document.createElement('li');
       li.className = String(s.source) === 'agent' ? 'agent' : '';
       const who = document.createElement('b');
@@ -318,7 +321,9 @@ export function showMeeting(m: MeetingUio, v: Villager | undefined, ctx: CardCon
       li.append(who, document.createTextNode(` ${s.text}`));
       log.append(li);
     }
-    shown = list.length;
+    lastSeq = add[add.length - 1].seq;
+    // La fiche ne garde que les 500 dernières répliques.
+    while (log.children.length > 500) log.firstElementChild?.remove();
     log.scrollTop = log.scrollHeight;
   };
   const timer = window.setInterval(() => void render(), 3000);

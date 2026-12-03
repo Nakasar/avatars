@@ -368,6 +368,11 @@ export class Villager extends Walker {
       return;
     }
     this.dutyRetry = 0;
+    // Le trajet en cours menait à l'ancienne occupation : il n'y va plus.
+    if (this.dutyGoal) {
+      this.dutyGoal = false;
+      this.speed = this.baseSpeed;
+    }
     // Plus rien à faire là-bas : il reprend sa vie au prochain moment libre.
     if (this.state === 'busy' && this.activity === 'duty') this.timer = Math.min(this.timer, 0.5);
   }
@@ -401,7 +406,11 @@ export class Villager extends Walker {
    */
   private goDuty(now: number): boolean {
     const a = this.aim();
-    if (!a || now < this.dutyRetry) return false;
+    if (!a) {
+      this.dutyGoal = false;
+      return false;
+    }
+    if (now < this.dutyRetry) return false;
     if (this.atAim(a)) {
       this.state = 'busy';
       this.busySince = now;
@@ -508,6 +517,8 @@ export class Villager extends Walker {
     if (this.emote && this.emote.until < now) this.emote = undefined;
     if (this.encounter && this.encounter.until < now) {
       this.encounter = undefined;
+      this.dutyGoal = false;
+      this.speed = this.baseSpeed;
       if (this.state === 'busy' && this.activity === 'duty') this.timer = Math.min(this.timer, 0.5);
     }
     const sameMap = player.where === this.where;
