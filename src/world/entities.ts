@@ -1,4 +1,4 @@
-import { ACTIVITY_LABEL, HallMap, INDOOR, OUTDOOR, Room, type Activity, type InteriorMap, type Spot, type TileMap, type VillageMap } from './map';
+import { ACTIVITY_LABEL, HALLS, HallMap, INDOOR, OUTDOOR, Room, type Activity, type InteriorMap, type Spot, type TileMap, type VillageMap } from './map';
 import { findPath } from './path';
 import { hash, rng } from './pixel';
 import { charSheet, lookFromId, type CharSheet, type Facing, type Look } from './sprites';
@@ -150,17 +150,17 @@ export class Villager extends Walker {
     if (this.state === 'talk') return 'discute avec vous';
     if (this.state === 'summoned') return 'vient vous voir';
     if (this.where === this.home && this.state === 'idle') return 'est chez soi';
-    const g = this.goal, forge = g?.hall.house.kind === 'forge';
-    if (g && this.activity === 'visit') return forge ? 'part à la forge' : 'part à la bibliothèque';
-    if (g && this.activity === 'work') return forge ? `utilise « ${g.name} »` : `consulte « ${g.name} »`;
-    if (this.where instanceof HallMap) return forge ? 'est à la forge' : 'est à la bibliothèque';
+    const g = this.goal;
+    if (g && this.activity === 'visit') return `part ${HALLS[g.hall.kind].at}`;
+    if (g && this.activity === 'work') return `${HALLS[g.hall.kind].verb} « ${g.name} »`;
+    if (this.where instanceof HallMap) return `est ${HALLS[this.where.kind].at}`;
     return ACTIVITY_LABEL[this.activity];
   }
 
   /** Où le trouver, pour la liste des agents. */
   get place() {
     if (this.where === this.home) return 'chez soi';
-    if (this.where instanceof HallMap) return this.where.house.kind === 'forge' ? 'à la forge' : 'à la bibliothèque';
+    if (this.where instanceof HallMap) return HALLS[this.where.kind].at;
     return 'au village';
   }
 
@@ -169,7 +169,7 @@ export class Villager extends Walker {
     if (this.where === this.home && this.indoorLeft <= 0) return 'leave';
     const pool = this.where === this.home ? INDOOR : OUTDOOR;
     const list = this.weights.filter(([a]) => pool.includes(a));
-    if (this.where === this.village && this.visits.length) list.push(['visit', 3 + this.visits.length * 0.5]);
+    if (this.where === this.village && this.visits.length) list.push(['visit', 3 + Math.min(this.visits.length, 6) * 0.5]);
     const total = list.reduce((s, [, w]) => s + w, 0);
     let r = this.R() * total;
     for (const [a, w] of list) if ((r -= w) <= 0) return a;
@@ -197,7 +197,7 @@ export class Villager extends Walker {
     this.path = [];
   }
 
-  /** Entre dans la forge ou la bibliothèque, et va au poste de la ressource. */
+  /** Entre dans le bâtiment de la ressource (forge, mairie…), et va à son poste. */
   private enterHall(g: Visit) {
     this.where = g.hall;
     [this.x, this.y] = g.hall.spawn;

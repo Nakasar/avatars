@@ -1,4 +1,4 @@
-import { Ground, HallMap, Room, project, unproject, type TileMap, type WorldObject } from './map';
+import { Ground, HALLS, HallMap, Room, project, type HallKind, unproject, type TileMap, type WorldObject } from './map';
 import { canvas as makeCanvas, ellipse, type Ctx } from './pixel';
 import { bakeGround, drawWater, objectSprite, setWallTone } from './sprites';
 import type { Villager, Walker } from './entities';
@@ -26,6 +26,8 @@ export interface Scene {
   hover?: Villager;
   /** Poste de ressource à portée (forge, bibliothèque) ou survolé. */
   station?: WorldObject;
+  /** Boîte aux lettres de l'utilisateur et nombre d'éléments à traiter dans sa boîte de réception. */
+  mail?: { obj: WorldObject; count: number; focus: boolean };
   time: number;
   /** 0 : plein jour, 1 : pleine nuit. */
   night: number;
@@ -67,7 +69,7 @@ export class Renderer {
   setMap(map: TileMap) {
     if (map === this.map) return;
     this.map = map;
-    if (map instanceof Room) setWallTone(map.house.kind === 'forge' ? 8 : map.house.kind === 'library' ? 9 : map.house.variant);
+    if (map instanceof Room) setWallTone(map instanceof HallMap ? HALLS[map.house.kind as HallKind].tone : map.house.variant);
     let b = this.baked.get(map);
     if (!b) {
       const water: Array<[number, number]> = [];
@@ -190,7 +192,7 @@ export class Renderer {
           [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
           ly -= 18;
           r = 34;
-        } else if (o.kind === 'house' || o.kind === 'forge' || o.kind === 'library') {
+        } else if (o.kind === 'house' || o.kind === 'home' || o.kind in HALLS) {
           [lx, ly] = this.wp(o.x + 2, o.y + 3.6);
           ly -= 4;
           r = 40;
@@ -219,6 +221,21 @@ export class Renderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     ctx.lineJoin = 'round';
+    // Courrier en attente, au-dessus de la boîte aux lettres.
+    if (s.mail && s.map.objects.includes(s.mail.obj)) {
+      const o = s.mail.obj;
+      const [x, y] = this.worldToScreen(o.x + 0.5, o.y + 0.5);
+      if (s.mail.count) this.bubble(x, y - 30 * this.scale, `✉ ${s.mail.count}`, true);
+      if (s.mail.focus) {
+        ctx.font = '700 13px ui-rounded, system-ui, sans-serif';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(30, 20, 12, 0.85)';
+        ctx.fillStyle = '#ffe9a8';
+        const ty = y - (s.mail.count ? 38 : 26) * this.scale;
+        ctx.strokeText('Boîte de réception', x, ty);
+        ctx.fillText('Boîte de réception', x, ty);
+      }
+    }
     // Noms des ressources au-dessus de leur poste.
     if (s.map instanceof HallMap) {
       for (const { obj } of s.map.stations) {

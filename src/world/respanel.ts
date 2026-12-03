@@ -1,10 +1,10 @@
-import { Configuration, KnowledgeApi, ToolsApi } from '@breign/client';
+import { Configuration, InboxApi, KnowledgeApi, ScheduledTasksApi, TicketsApi, ToolsApi, type InboxItemUio, type TaskScheduleUio } from '@breign/client';
 import { describeError } from '../breign/BreignService';
 import { breignConfig } from '../breign/oauth';
 import type { AppSettings } from '../settings';
-import { DEMO_FILES } from './demo';
+import { DEMO_FILES, DEMO_INBOX } from './demo';
 import type { Villager } from './entities';
-import { toolTypeLabel, type KbRes, type Resource, type ToolRes } from './resources';
+import { toolTypeLabel, type AutomationRes, type KbRes, type ProjectRes, type Resource, type StockRes, type ToolRes } from './resources';
 import { charSheet } from './sprites';
 
 /**
@@ -16,6 +16,11 @@ export class ResourcePanel {
   private readonly el = el('res');
   private readonly body = el('res-body');
   current?: Resource;
+  /** La boîte de réception est affichée (boîte aux lettres). */
+  inbox = false;
+  orgId?: string;
+  /** Après lecture de la boîte de réception : nombre d'éléments à traiter. */
+  onInboxCount?: (n: number) => void;
   /** Clic sur un agent de la fiche : ouvrir la discussion avec lui. */
   onAgent?: (v: Villager) => void;
   private seq = 0;
@@ -31,20 +36,237 @@ export class ResourcePanel {
   close() {
     this.el.hidden = true;
     this.current = undefined;
+    this.inbox = false;
     this.seq++;
   }
 
-  show(r: Resource) {
+  private head(icon: string, name: string, kind: string, dataKind: string) {
     const seq = ++this.seq;
-    this.current = r;
     this.el.hidden = false;
-    this.el.dataset.kind = r.kind;
-    el('res-icon').textContent = r.kind === 'tool' ? '🔨' : '📖';
-    el('res-name').textContent = r.name;
-    el('res-kind').textContent = r.kind === 'tool' ? `Outil · ${toolTypeLabel(r.type)}` : 'Base de connaissance';
+    this.el.dataset.kind = dataKind;
+    el('res-icon').textContent = icon;
+    el('res-name').textContent = name;
+    el('res-kind').textContent = kind;
     this.body.replaceChildren();
+    return seq;
+  }
+
+  show(r: Resource) {
+    this.inbox = false;
+    this.current = r;
+    const [icon, kind] =
+      r.kind === 'tool' ? ['🔨', `Outil · ${toolTypeLabel(r.type)}`]
+      : r.kind === 'kb' ? ['📖', 'Base de connaissance']
+      : r.kind === 'automation' ? ['⏰', 'Automatisation']
+      : r.kind === 'stock' ? ['📦', `Fichiers du projet · ${r.items.length}`]
+      : ['📋', `Projet${r.raw.key ? ` · ${r.raw.key}` : ''}`];
+    const seq = this.head(icon, r.name, kind, r.kind);
     if (r.kind === 'tool') this.tool(r, seq);
-    else this.kb(r, seq);
+    else if (r.kind === 'kb') this.kb(r, seq);
+    else if (r.kind === 'automation') this.automation(r, seq);
+    else if (r.kind === 'stock') this.stock(r);
+    else this.project(r, seq);
+  }
+
+  // ------------------------------------------------------------------ Automatisation (mairie)
+  private automation(a: AutomationRes, seq: number) {
+    const t = a.raw;
+    const facts = document.createElement('dl');
+    facts.className = 'res-facts';
+    fact(facts, 'État', t.status === 'active' ? 'active' : t.status === 'paused' ? 'en pause' : 'terminée');
+    fact(facts, 'Déclencheur', String(t.trigger) === 'schedule' ? 'planning' : String(t.trigger) === 'gitlab' ? 'événement GitLab' : 'webhook');
+    if (t.schedule) fact(facts, 'Planning', schedule(t.schedule, t.timezone));
+    if (t.nextRunAt) fact(facts, 'Prochaine', when(new Date(t.nextRunAt).toISOString()));
+    if (t.lastRun) fact(facts, 'Dernière', `${when(new Date(t.lastRun.triggeredAt).toISOString())} · ${outcome(String(t.lastRun.status))}`);
+    this.body.append(facts, this.agents(a.agents, 'Confiée à'));
+    if (t.message) {
+      const sec = section('Consigne');
+      sec.append(p(t.message.length > 600 ? `${t.message.slice(0, 600)}…` : t.message, 'quote'));
+      this.body.append(sec);
+    }
+    const runs = section('Dernières exécutions');
+    this.body.append(runs);
+    if (!this.settings || !this.orgId) return void runs.append(p('En démo, pas d’historique d’exécutions.', 'muted'));
+    const wait = p('Chargement…', 'muted');
+    runs.append(wait);
+    new ScheduledTasksApi(new Configuration(breignConfig(this.settings)))
+      .listOrganizationAutomationRuns(this.orgId, t.agentId, t.id, undefined, undefined, undefined, 8)
+      .then(({ runs: list }) => {
+        if (!this.alive(seq)) return;
+        wait.remove();
+        if (!list?.length) return void runs.append(p('Aucune exécution pour l’instant.', 'muted'));
+        const ul = document.createElement('ul');
+        ul.className = 'res-list';
+        for (const r of list) {
+          const li = document.createElement('li');
+          const st = String(r.status);
+          li.append(row(when(new Date(r.triggeredAt).toISOString()), outcome(st), st === 'success' ? 'ok' : st === 'error' ? 'ko' : 'wait'));
+          const meta = r.durationMs != null ? `durée ${Math.round(r.durationMs / 100) / 10} s` : '';
+          if (meta) li.append(p(meta, 'muted small'));
+          if (r.error) li.append(p(r.error, 'err small'));
+          else if (r.reply) li.append(p(r.reply.length > 220 ? `${r.reply.slice(0, 220)}…` : r.reply, 'small'));
+          ul.append(li);
+        }
+        runs.append(ul);
+      })
+      .catch(async (e) => this.alive(seq) && (wait.textContent = `Historique indisponible : ${await describeError(e)}`));
+  }
+
+  // ------------------------------------------------------------------ Fichiers d'un projet (entrepôt)
+  private stock(s: StockRes) {
+    this.body.append(this.agents(s.agents, 'Déposés par'));
+    const sec = section('Fichiers');
+    const names = new Map(this.villagers().map((v) => [v.agent.id, v.agent.name]));
+    const ul = document.createElement('ul');
+    ul.className = 'res-list';
+    for (const f of [...s.items].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
+      const li = document.createElement('li');
+      const head = document.createElement('div');
+      head.className = 'res-row';
+      const name = document.createElement('button');
+      name.type = 'button';
+      name.className = 'linkish';
+      name.textContent = f.name;
+      name.title = 'Télécharger';
+      name.addEventListener('click', () => void this.download(f.ticketId, f.id, name));
+      const pill = document.createElement('span');
+      pill.className = 'res-pill';
+      pill.textContent = mimeLabel(f.mimeType);
+      head.append(name, pill);
+      const by = String(f.addedBy?.type) === 'agent' && f.addedBy.id ? names.get(f.addedBy.id) ?? 'un agent' : 'vous ou un membre';
+      li.append(head, p([f.ticket?.key ? `${f.ticket.key}${f.ticket.title ? ` · ${f.ticket.title}` : ''}` : '', by, when(f.createdAt), size(f.size ?? 0)].filter(Boolean).join(' · '), 'muted small'));
+      ul.append(li);
+    }
+    sec.append(ul);
+    this.body.append(sec);
+  }
+
+  private async download(ticketId: string, id: string, btn: HTMLButtonElement) {
+    if (!this.settings) return void (btn.title = 'Téléchargement indisponible en démo');
+    try {
+      const { url } = await new TicketsApi(new Configuration(breignConfig(this.settings))).getTicketArtifactDownloadUrl(ticketId, id);
+      window.open(url, '_blank', 'noopener');
+    } catch (e) {
+      btn.title = await describeError(e);
+    }
+  }
+
+  // ------------------------------------------------------------------ Projet (espace de travail)
+  private project(pr: ProjectRes, seq: number) {
+    const raw = pr.raw;
+    if (raw.description) this.body.append(p(raw.description));
+    const c = raw.counts;
+    if (c) {
+      const counts = document.createElement('div');
+      counts.className = 'res-counts';
+      for (const [k, label] of [['backlog', 'En attente'], ['todo', 'À faire'], ['doing', 'En cours'], ['review', 'En revue'], ['done', 'Faits']] as const) {
+        const d = document.createElement('div');
+        const b = document.createElement('b');
+        b.textContent = String(c[k] ?? 0);
+        d.append(b, document.createTextNode(label));
+        counts.append(d);
+      }
+      this.body.append(counts);
+    }
+    const at = raw.attention;
+    const asks = at ? [[at.questions, 'question'], [at.reviews, 'relecture'], [at.proposals, 'proposition'], [at.goAheads, 'feu vert'], [at.approvals, 'approbation']].filter(([n]) => Number(n) > 0) : [];
+    if (asks.length) this.body.append(p(`Vous attend : ${asks.map(([n, w]) => `${n} ${w}${Number(n) > 1 && !String(w).endsWith('t') ? 's' : ''}`).join(', ')}.`, 'attn'));
+    const names = new Map(this.villagers().map((v) => [v.agent.id, v.agent.name]));
+    if (pr.working.length) {
+      const sec = section('À l’œuvre');
+      const ul = document.createElement('ul');
+      ul.className = 'res-list';
+      for (const w of pr.working) {
+        const li = document.createElement('li');
+        li.append(row(`${names.get(w.agentId) ?? 'Un agent'} · ${w.ticket.key}`, STATE[String(w.state)] ?? String(w.state), String(w.state) === 'blocked' ? 'ko' : String(w.state) === 'working' ? 'ok' : 'wait'));
+        li.append(p(w.stateNote || w.ticket.title, 'small'));
+        ul.append(li);
+      }
+      sec.append(ul);
+      this.body.append(sec);
+    }
+    this.body.append(this.agents(pr.agents, 'Agents du projet'));
+    const board = section('Tableau');
+    this.body.append(board);
+    if (!this.settings) return void board.append(p('En démo, pas de tickets à afficher.', 'muted'));
+    const wait = p('Chargement…', 'muted');
+    board.append(wait);
+    new TicketsApi(new Configuration(breignConfig(this.settings)))
+      .getProjectBoard(pr.id, 3)
+      .then(({ columns }) => {
+        if (!this.alive(seq)) return;
+        wait.remove();
+        const grid = document.createElement('div');
+        grid.className = 'res-board';
+        for (const col of columns.filter((x) => String(x.status) !== 'backlog')) {
+          const d = document.createElement('div');
+          const h = document.createElement('h4');
+          h.textContent = `${COLUMN[String(col.status)] ?? col.status} (${col.total})`;
+          d.append(h);
+          for (const t of col.tickets.slice(0, 4)) {
+            const card = document.createElement('div');
+            card.className = 'res-ticket';
+            const who = t.assignees.filter((a) => String(a.type) === 'agent').map((a) => names.get(a.id)).filter(Boolean).join(', ');
+            card.append(p(`${t.key} · ${t.title}`, 'small'));
+            if (who) card.append(p(who, 'muted small'));
+            d.append(card);
+          }
+          grid.append(d);
+        }
+        board.append(grid);
+      })
+      .catch(async (e) => this.alive(seq) && (wait.textContent = `Tableau indisponible : ${await describeError(e)}`));
+  }
+
+  // ------------------------------------------------------------------ Boîte de réception (boîte aux lettres)
+  showInbox(tab: 'todo' | 'mentions' | 'done' = 'todo') {
+    this.current = undefined;
+    this.inbox = true;
+    const seq = this.head('📬', 'Boîte de réception', 'Ce que vos agents attendent de vous', 'inbox');
+    const tabs = document.createElement('div');
+    tabs.className = 'res-tabs';
+    for (const [k, label] of [['todo', 'À traiter'], ['mentions', 'Mentions'], ['done', 'Traités']] as const) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `chip${k === tab ? ' on' : ''}`;
+      b.textContent = label;
+      b.addEventListener('click', () => this.showInbox(k));
+      tabs.append(b);
+    }
+    const list = document.createElement('div');
+    this.body.append(tabs, list);
+    const render = (items: InboxItemUio[]) => {
+      if (!this.alive(seq)) return;
+      if (tab === 'todo') this.onInboxCount?.(items.length);
+      if (!items.length) return void list.replaceChildren(p(tab === 'todo' ? 'Rien à traiter : vos agents ne vous attendent pas.' : 'Rien ici.', 'muted'));
+      const byId = new Map(this.villagers().map((v) => [v.agent.id, v]));
+      const ul = document.createElement('ul');
+      ul.className = 'res-list';
+      for (const it of items) {
+        const li = document.createElement('li');
+        li.append(row(KIND[String(it.kind)] ?? String(it.kind), when(it.createdAt), String(it.kind) === 'question' ? 'wait' : ''));
+        li.append(p(it.summary, 'small'));
+        const where = [it.project?.name, it.ticket ? `${it.ticket.key} · ${it.ticket.title}` : ''].filter(Boolean).join(' · ');
+        if (where) li.append(p(where, 'muted small'));
+        const v = String(it.requestedBy?.type) === 'agent' && it.requestedBy.id ? byId.get(it.requestedBy.id) : undefined;
+        if (v) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'linkish small';
+          b.textContent = `Répondre à ${v.agent.name} →`;
+          b.addEventListener('click', () => this.onAgent?.(v));
+          li.append(b);
+        }
+        ul.append(li);
+      }
+      list.replaceChildren(ul);
+    };
+    if (!this.settings || !this.orgId) return render(tab === 'todo' ? DEMO_INBOX : []);
+    list.replaceChildren(p('Chargement…', 'muted'));
+    new InboxApi(new Configuration(breignConfig(this.settings)))
+      .listInbox(this.orgId, tab, undefined, 1, 30)
+      .then(render)
+      .catch(async (e) => this.alive(seq) && list.replaceChildren(p(`Boîte de réception indisponible : ${await describeError(e)}`, 'err')));
   }
 
   private alive(seq: number) {
@@ -214,6 +436,53 @@ export class ResourcePanel {
       if (this.alive(seq)) out.replaceChildren(p(`Recherche impossible : ${await describeError(e)}`, 'err'));
     }
   }
+}
+
+const STATE: Record<string, string> = { assigned: 'assigné', held: 'en attente', working: 'au travail', waiting: 'attend', blocked: 'bloqué', done: 'terminé' };
+const COLUMN: Record<string, string> = { backlog: 'En attente', todo: 'À faire', doing: 'En cours', review: 'En revue', done: 'Faits' };
+const KIND: Record<string, string> = { question: 'Question', ticket_proposal: 'Proposition de ticket', review: 'Relecture', go_ahead: 'Feu vert', approval: 'Approbation', mention: 'Mention' };
+
+function outcome(s: string) {
+  return s === 'success' ? 'réussie' : s === 'error' ? 'échec' : s === 'running' ? 'en cours' : s;
+}
+
+function row(title: string, pill: string, cls = '') {
+  const head = document.createElement('div');
+  head.className = 'res-row';
+  const b = document.createElement('b');
+  b.textContent = title;
+  const st = document.createElement('span');
+  st.className = `res-pill ${cls}`;
+  st.textContent = pill;
+  head.append(b, st);
+  return head;
+}
+
+const DAYS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
+
+/** Planning d'une automatisation, en clair. */
+function schedule(s: TaskScheduleUio, tz: string) {
+  const at = s.time ? ` à ${s.time}` : '';
+  const zone = tz && tz !== 'Europe/Paris' ? ` (${tz})` : '';
+  const f = String(s.freq ?? '');
+  if (s.cron || f === 'cron') return `cron ${s.cron ?? ''}${zone}`;
+  if (s.at) return `une fois, le ${when(s.at)}${zone}`;
+  if (f === 'daily') return `chaque jour${at}${zone}`;
+  if (f === 'weekly') return `chaque semaine${s.days?.length ? ` (${s.days.map((d) => DAYS[d % 7]).join(', ')})` : ''}${at}${zone}`;
+  if (f === 'monthly') return `chaque mois${s.dom ? ` le ${s.dom}` : ''}${at}${zone}`;
+  if (f === 'minute' || f === 'interval') return `à intervalles réguliers${zone}`;
+  return f || '—';
+}
+
+function mimeLabel(m: string) {
+  const t = m.toLowerCase();
+  if (t.startsWith('image/')) return 'image';
+  if (t.includes('pdf')) return 'PDF';
+  if (t.includes('markdown')) return 'Markdown';
+  if (t.includes('sheet') || t.includes('excel') || t.includes('csv')) return 'tableur';
+  if (t.includes('word') || t.includes('document')) return 'document';
+  if (t.startsWith('text/')) return 'texte';
+  return t.split('/').pop() ?? 'fichier';
 }
 
 function el<T extends HTMLElement = HTMLElement>(id: string) {
