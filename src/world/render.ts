@@ -126,10 +126,20 @@ export class Renderer {
     this.dpr = dpr;
     this.tex = tex;
 
-    // Caméra : suit le joueur en douceur dehors ; dans une pièce, celle-ci reste cadrée.
+    // Caméra : suit le joueur dehors ; dedans, reste centrée si la pièce tient à l'écran ou suit le joueur dans les grandes salles multi-ailes.
     const vw = pw / tex, vh = ph / tex;
-    const [px, py] = this.map.outdoor ? this.wp(s.player.x, s.player.y) : this.wp(this.map.w / 2, this.map.h / 2);
-    const fx = px, fy = py - (this.map.outdoor ? 12 : 22);
+    let fx: number, fy: number;
+    if (this.map.outdoor) {
+      const [px, py] = this.wp(s.player.x, s.player.y);
+      fx = px;
+      fy = py - 12;
+    } else {
+      const [px, py] = this.wp(s.player.x, s.player.y);
+      const minX = -16, maxX = this.ground.img.width + 16;
+      const minY = -60, maxY = this.ground.img.height + 16;
+      fx = maxX - minX <= vw ? (minX + maxX) / 2 : Math.max(minX + vw / 2, Math.min(maxX - vw / 2, px));
+      fy = maxY - minY <= vh ? (minY + maxY) / 2 : Math.max(minY + vh / 2, Math.min(maxY - vh / 2, py - 14));
+    }
     if (this.camX === undefined || this.camY === undefined) {
       this.camX = fx;
       this.camY = fy;
@@ -353,6 +363,12 @@ export class Renderer {
         } else if (o.kind === 'desk') {
           const [lx, ly] = this.wp(o.x + 0.5, o.y + 1.4);
           glow(lx, ly - 16, 26, o.variant % 2 === 0 || o.variant === 3 ? '120, 214, 255' : '255, 208, 122', 0.22);
+        } else if (o.kind === 'barcounter' && o.variant % 4 === 2) {
+          const [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
+          glow(lx, ly - 16, 28, '255, 212, 120', 0.28 * fl);
+        } else if (o.kind === 'longtable' && o.variant === 0) {
+          const [lx, ly] = this.wp(o.x + 1, o.y + 0.5);
+          glow(lx, ly - 16, 28, '255, 214, 126', 0.24 * fl);
         } else if (o.kind === 'wall' && o.variant === 3) {
           const [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
           glow(lx, ly - 28, 34, isLibrary ? '124, 222, 255' : '255, 186, 92', 0.28 * fl);

@@ -1,6 +1,8 @@
 import { buildingSprite } from './buildings';
 import {
   anvil,
+  barback,
+  barcounter,
   barrel,
   bed,
   board,
@@ -19,12 +21,15 @@ import {
   interiorWall,
   kanban,
   lectern,
+  longtable,
   maptable,
   orrery,
   plant,
   rack,
   shelf,
+  stool,
   table,
+  vault,
   workbench,
 } from './interiors';
 import { Ground, TH, TW, type TileMap, type WorldObject } from './map';
@@ -137,7 +142,7 @@ function groundTile(g: Ground, tint: number, seed: number) {
       }
     });
   } else if (g === Ground.Floor && tint === 4) {
-    // Dallage noble en damier marbre & ardoise (mairie).
+    // Dallage noble en damier marbre & ardoise (mairie, vestibules bourgeois).
     diamond((x, y) => {
       const a = Math.floor((x + 2 * y) / 16);
       const b = Math.floor((x - 2 * y + 64) / 16);
@@ -147,6 +152,50 @@ function groundTile(g: Ground, tint: number, seed: number) {
       if (u === 0 || v === 0) px(ctx, x, y, '#595248');
       else if (u === 1 || v === 1) px(ctx, x, y, tone(col, 0.12));
       else px(ctx, x, y, R() < 0.05 ? tone(col, -0.07) : col);
+    });
+  } else if (g === Ground.Floor && tint === 5) {
+    // Carrelage chaud en terre cuite & pierre crème (office, cuisine, salle de stratégie).
+    diamond((x, y) => {
+      const a = Math.floor((x + 2 * y) / 8);
+      const b = Math.floor((x - 2 * y + 64) / 8);
+      const u = (x + 2 * y) % 8, v = (x - 2 * y + 64) % 8;
+      const col = (a + b) % 2 === 0 ? '#c99768' : '#b88254';
+      if (u === 0 || v === 0) px(ctx, x, y, '#7d5434');
+      else if (u === 1 || v === 1) px(ctx, x, y, tone(col, 0.12));
+      else px(ctx, x, y, R() < 0.05 ? tone(col, -0.08) : col);
+    });
+  } else if (g === Ground.Floor && tint === 6) {
+    // Ardoise arcanique bleu nuit incrustée de filets dorés (observatoire, tour d'alchimiste).
+    diamond((x, y) => {
+      const a = Math.floor((x + 2 * y) / 16);
+      const b = Math.floor((x - 2 * y + 64) / 16);
+      const u = (x + 2 * y) % 16, v = (x - 2 * y + 64) % 16;
+      const col = (a + b) % 2 === 0 ? '#434b6b' : '#3a415e';
+      if (u === 0 || v === 0) px(ctx, x, y, '#262b40');
+      else if (u === 8 && v === 8) px(ctx, x, y, '#d9b55c');
+      else if (u === 1 || v === 1) px(ctx, x, y, tone(col, 0.14));
+      else px(ctx, x, y, R() < 0.04 ? '#56608a' : col);
+    });
+  } else if (g === Ground.Floor && tint === 7) {
+    // Carrelage de cuisine bleu faïence & crème en damier (maison du joueur, boulangerie).
+    diamond((x, y) => {
+      const a = Math.floor((x + 2 * y) / 8);
+      const b = Math.floor((x - 2 * y + 64) / 8);
+      const u = (x + 2 * y) % 8, v = (x - 2 * y + 64) % 8;
+      const col = (a + b) % 2 === 0 ? '#d8e4f0' : '#8fb3d6';
+      if (u === 0 || v === 0) px(ctx, x, y, '#6a87a6');
+      else if (u === 1 || v === 1) px(ctx, x, y, tone(col, 0.1));
+      else px(ctx, x, y, col);
+    });
+  } else if (g === Ground.Floor && tint === 8) {
+    // Dalles moussues de serre / véranda ensoleillée (herboriste).
+    diamond((x, y) => {
+      const u = (x + 2 * y) % 8, v = (x - 2 * y + 64) % 8;
+      if (u === 0 || v === 0) px(ctx, x, y, R() < 0.45 ? '#558742' : '#706a5c');
+      else {
+        const col = (x + y) % 3 === 0 ? '#bab29e' : '#aca490';
+        px(ctx, x, y, u === 1 || v === 1 ? tone(col, 0.12) : col);
+      }
     });
   } else if (g === Ground.Floor) {
     // Parquet ancien en chêne avec joints décalés et chevilles.
@@ -218,7 +267,8 @@ function drawDecor(ctx: Ctx, cx: number, cy: number, kind: number, R: () => numb
 
 /**
  * Sol complet du village ou d'une pièce dans un seul canevas (dessiné une fois). En intérieur,
- * ajoute une tranche 3D de plancher (effet diorama).
+ * gère les plans non rectangulaires (`Ground.Void`) et ajoute une tranche 3D le long de chaque
+ * bord avant exposé (effet diorama).
  */
 export function bakeGround(map: TileMap) {
   const width = (map.w + map.h) * (TW / 2);
@@ -227,10 +277,15 @@ export function bakeGround(map: TileMap) {
   const ox = map.h * (TW / 2);
   const cache = new Map<string, HTMLCanvasElement>();
   const R = rng(99);
+  const [slabL, slabR] = map.outdoor ? ['', ''] : floorSlabColors(wallTone);
+  const thick = 6;
+  const isFloor = (x: number, y: number) => map.inside(x, y) && map.ground[map.idx(x, y)] !== Ground.Void;
+
   for (let y = 0; y < map.h; y++)
     for (let x = 0; x < map.w; x++) {
       const i = map.idx(x, y);
       const g = map.ground[i];
+      if (g === Ground.Void) continue;
       const variant = hash(`${x},${y}`) % 4;
       const key = `${g}:${map.tint[i]}:${variant}`;
       let t = cache.get(key);
@@ -242,21 +297,23 @@ export function bakeGround(map: TileMap) {
         if (map.g(x, y - 1) === Ground.Grass) for (let k = 0; k < 3; k++) px(ctx, sx + 18 + k * 4, sy + 1 + k * 2, GRASS[map.tint[i]]);
         if (map.g(x - 1, y) === Ground.Grass) for (let k = 0; k < 3; k++) px(ctx, sx + 13 - k * 4, sy + 1 + k * 2, GRASS[map.tint[i]]);
       }
+      if (!map.outdoor) {
+        // Tranche 3D du plancher sur chaque bord avant qui donne sur le vide (épouse les formes en L/T/croix).
+        const pL: Pt = [sx, sy + TH / 2];
+        const pB: Pt = [sx + TW / 2, sy + TH];
+        const pR: Pt = [sx + TW, sy + TH / 2];
+        if (!isFloor(x, y + 1)) {
+          fillPoly(ctx, [pL, pB, [pB[0], pB[1] + thick], [pL[0], pL[1] + thick]], slabL);
+          line(ctx, pL[0], pL[1], pB[0], pB[1], tone(slabL, 0.25));
+          line(ctx, pL[0], pL[1] + thick, pB[0], pB[1] + thick, '#100a08');
+        }
+        if (!isFloor(x + 1, y)) {
+          fillPoly(ctx, [pB, pR, [pR[0], pR[1] + thick], [pB[0], pB[1] + thick]], slabR);
+          line(ctx, pB[0], pB[1], pR[0], pR[1], tone(slabR, 0.2));
+          line(ctx, pB[0], pB[1] + thick, pR[0], pR[1] + thick, '#100a08');
+        }
+      }
     }
-  if (!map.outdoor) {
-    // Tranche 3D du plancher de la pièce (bord avant gauche & avant droit).
-    const [slabL, slabR] = floorSlabColors(wallTone);
-    const thick = 6;
-    const pL: Pt = [ox - map.h * (TW / 2), map.h * (TH / 2)];
-    const pB: Pt = [ox + (map.w - map.h) * (TW / 2), (map.w + map.h) * (TH / 2)];
-    const pR: Pt = [ox + map.w * (TW / 2), map.w * (TH / 2)];
-    fillPoly(ctx, [pL, pB, [pB[0], pB[1] + thick], [pL[0], pL[1] + thick]], slabL);
-    fillPoly(ctx, [pB, pR, [pR[0], pR[1] + thick], [pB[0], pB[1] + thick]], slabR);
-    line(ctx, pL[0], pL[1], pB[0], pB[1], tone(slabL, 0.25));
-    line(ctx, pB[0], pB[1], pR[0], pR[1], tone(slabR, 0.2));
-    line(ctx, pL[0], pL[1] + thick, pB[0], pB[1] + thick, '#100a08');
-    line(ctx, pB[0], pB[1] + thick, pR[0], pR[1] + thick, '#100a08');
-  }
   return { img: c, ox };
 }
 
@@ -347,6 +404,11 @@ export function objectSprite(o: WorldObject, map: TileMap): Sprite {
     case 'brazier': s = brazier(o.variant); break;
     case 'cauldron': s = cauldron(o.variant); break;
     case 'books': s = books(o.variant); break;
+    case 'barback': s = barback(o.variant); break;
+    case 'vault': s = vault(); break;
+    case 'stool': s = stool(o.variant); break;
+    case 'longtable': s = longtable(o.variant); break;
+    case 'barcounter': s = barcounter(o.variant); break;
     case 'board': s = board(o.variant); break;
     case 'crates': s = crates(o.variant); break;
     case 'kanban': s = kanban(o.variant); break;

@@ -1344,31 +1344,491 @@ const ARCHETYPES: HouseArchetype[] = [
   },
 ];
 
+/** 0 : Chaumière en L à toit de chaume croisé et jardinet d'angle. */
+function buildLCottage(door: Face, seed: number): BuildingSprite {
+  const W = 132, ox = 66, oy = 84, H = oy + 54;
+  const wallCol = '#efe2c4', roofCol = '#cfa24e', shutterCol = '#5c8a3e';
+  const make = (night: boolean) => {
+    const [c, ctx] = canvas(W, H);
+    const P = makeProj(ox, oy);
+    const Hh = 23, Rr = 21;
+    groundShadow(ctx, P, 0.05, 0.05, 3.0, 3.0);
+
+    // Corps principal arrière (0.1..2.9 × 0.1..1.95) + aile avant en L (0.1..2.0 × 1.85..2.9)
+    // Si la porte est sur 'x', on inverse l'aile en L pour garder la porte bien dégagée au centre.
+    const lOnLeft = door === 'y';
+    if (lOnLeft) {
+      // Aile arrière complète + aile avant-gauche avançant jusqu'à y=2.9.
+      stoneBase(ctx, ox, oy, P, 0.1, 0.1, 2.9, 2.0, 5, seed + 1);
+      wallQuad(ctx, ox, oy, P, 'y', 2.0, 1.9, 2.9, 5, Hh, wallCol, 'plaster', seed + 2, 3);
+      wallQuad(ctx, ox, oy, P, 'x', 2.9, 0.1, 2.0, 5, Hh, wallCol, 'plaster', seed + 3, 3);
+      halfTimber(ctx, P, 'x', 2.9, 0.1, 2.0, 5, Hh, OAK_MID, 'braced');
+      gableTri(ctx, ox, oy, P, 'x', 2.9, 0.1, 2.0, Hh, Hh + Rr - 3, wallCol, 'plaster', seed + 4, OAK_MID);
+      leadedWindow(ctx, P, 'x', 2.9, 0.65, 1.38, 9, 17, night, { shutters: shutterCol });
+
+      // Petit jardinet d'angle clôturé dans le creux du L (x=2.0..2.9, y=2.0..2.85).
+      firewoodStack(ctx, P, 'y', 2.02, 2.1, 2.8);
+      for (const [fx, fy] of [[2.2, 2.82], [2.55, 2.82], [2.88, 2.82], [2.88, 2.45]] as const) {
+        const [px0, py0] = P(fx, fy, 0);
+        px(ctx, px0 - 1, py0 - 7, OAK_DARK, 2, 7);
+      }
+      line(ctx, ...P(2.05, 2.82, 5), ...P(2.88, 2.82, 5), OAK_LIGHT);
+      line(ctx, ...P(2.88, 2.82, 5), ...P(2.88, 2.05, 5), OAK_MID);
+      const [bx, by] = P(2.45, 2.45, 0);
+      ellipse(ctx, bx, by - 2, 5, 3, '#4c8c38');
+      px(ctx, bx - 2, by - 4, '#f2c849', 2, 2);
+      px(ctx, bx + 2, by - 3, '#e65b78', 2, 2);
+
+      // Aile avant-gauche (x=0.1..2.0, y=0.1..2.9).
+      stoneBase(ctx, ox, oy, P, 0.1, 1.8, 2.0, 2.9, 5, seed + 5);
+      wallQuad(ctx, ox, oy, P, 'y', 2.9, 0.1, 2.0, 5, Hh, wallCol, 'plaster', seed + 6, 3);
+      wallQuad(ctx, ox, oy, P, 'x', 2.0, 1.9, 2.9, 5, Hh, wallCol, 'plaster', seed + 7, 3);
+      halfTimber(ctx, P, 'y', 2.9, 0.1, 2.0, 5, Hh, OAK_MID, 'braced');
+      halfTimber(ctx, P, 'x', 2.0, 1.9, 2.9, 5, Hh, OAK_MID, 'simple');
+      gableTri(ctx, ox, oy, P, 'y', 2.9, 0.1, 2.0, Hh, Hh + Rr - 4, wallCol, 'plaster', seed + 8, OAK_MID);
+      archedDoor(ctx, P, 'y', 2.9, 1.38, 0.34, 15, night, { frame: OAK_DARK, wood: '#6e4024', arch: true, steps: true });
+      leadedWindow(ctx, P, 'y', 2.9, 0.32, 0.82, 9, 17, night, { shutters: shutterCol });
+      flowerBox(ctx, P, 'y', 2.9, 0.28, 0.86, 8, seed + 9);
+      leadedWindow(ctx, P, 'x', 2.0, 2.15, 2.68, 9, 16, night);
+
+      // Toits de chaume croisés en L !
+      const e = 0.26, ze = Hh - 2, zr = Hh + Rr;
+      roofSlope(ctx, ox, oy, P, 'x', -e, 3 + e, -e, 1.05, ze, zr, roofCol, 'thatch', seed + 10, true);
+      stoneChimney(ctx, P, 2.2, 0.72, 0.44, Hh + 6, zr + 10, '#988c7d');
+      roofSlope(ctx, ox, oy, P, 'x', -e, 3 + e, 2.0 + e, 1.05, ze, zr, roofCol, 'thatch', seed + 11, false);
+      // Aile croisée le long de y.
+      roofSlope(ctx, ox, oy, P, 'y', 0.9, 2.9 + e, -e, 1.05, ze, zr - 2, roofCol, 'thatch', seed + 12, true);
+      roofSlope(ctx, ox, oy, P, 'y', 0.9, 2.9 + e, 2.0 + e, 1.05, ze, zr - 2, roofCol, 'thatch', seed + 13, false);
+      const [lx, ly] = P(1.82, 2.94, 14);
+      wallLantern(ctx, lx, ly, night);
+    } else {
+      // Variante porte à droite ('x') : aile principale le long de x=0.1..2.9, y=0.1..2.9 avec retrait avant-gauche.
+      stoneBase(ctx, ox, oy, P, 0.1, 0.1, 2.9, 2.9, 5, seed + 1);
+      wallQuad(ctx, ox, oy, P, 'y', 2.0, 0.1, 1.15, 5, Hh, wallCol, 'plaster', seed + 2, 3);
+      wallQuad(ctx, ox, oy, P, 'y', 2.9, 1.05, 2.9, 5, Hh, wallCol, 'plaster', seed + 3, 3);
+      wallQuad(ctx, ox, oy, P, 'x', 2.9, 0.1, 2.9, 5, Hh, wallCol, 'plaster', seed + 4, 3);
+      halfTimber(ctx, P, 'y', 2.9, 1.05, 2.9, 5, Hh, OAK_MID, 'braced');
+      halfTimber(ctx, P, 'x', 2.9, 0.1, 2.9, 5, Hh, OAK_MID, 'braced');
+      gableTri(ctx, ox, oy, P, 'x', 2.9, 0.1, 2.9, Hh, Hh + Rr - 2, wallCol, 'plaster', seed + 5, OAK_MID);
+      archedDoor(ctx, P, 'x', 2.9, 1.5, 0.36, 15, night, { frame: OAK_DARK, wood: '#6e4024', arch: true, steps: true });
+      leadedWindow(ctx, P, 'x', 2.9, 0.35, 0.85, 9, 17, night, { shutters: shutterCol });
+      leadedWindow(ctx, P, 'x', 2.9, 2.15, 2.65, 9, 17, night, { shutters: shutterCol });
+      leadedWindow(ctx, P, 'y', 2.9, 1.65, 2.35, 9, 17, night, { shutters: shutterCol });
+      flowerBox(ctx, P, 'y', 2.9, 1.6, 2.4, 8, seed + 6);
+      const e = 0.26, ze = Hh - 2, zr = Hh + Rr;
+      roofSlope(ctx, ox, oy, P, 'x', -e, 3 + e, -e, 1.5, ze, zr, roofCol, 'thatch', seed + 10, true);
+      stoneChimney(ctx, P, 2.15, 0.72, 0.44, Hh + 8, zr + 10, '#988c7d');
+      roofSlope(ctx, ox, oy, P, 'x', 0.9, 3 + e, 3 + e, 1.5, ze, zr, roofCol, 'thatch', seed + 11, false);
+      roofSlope(ctx, ox, oy, P, 'x', -e, 1.15, 2.0 + e, 1.05, ze, zr - 5, roofCol, 'thatch', seed + 12, false);
+      const [lx, ly] = P(2.94, 2.02, 14);
+      wallLantern(ctx, lx, ly, night);
+    }
+    outline(c, OUTLINE);
+    return c;
+  };
+  return { img: make(false), night: make(true), ax: ox, ay: oy };
+}
+
+/** 2 : Cottage de l'herboriste + véritable serre vitrée lumineuse accolée sur le flanc ! */
+function buildHerbalistGreenhouse(door: Face, seed: number): BuildingSprite {
+  const W = 134, ox = 67, oy = 84, H = oy + 54;
+  const wallCol = '#e2d6bc', roofCol = '#4c7c3e', shutterCol = '#8a5a32';
+  const make = (night: boolean) => {
+    const [c, ctx] = canvas(W, H);
+    const P = makeProj(ox, oy);
+    const Hh = 25, Rr = 19;
+    groundShadow(ctx, P, 0.05, 0.05, 3.05, 3.05);
+
+    // Corps principal du cottage (x=0.1..2.12, y=0.1..2.9) — laisse x=2.12..2.95 pour la serre vitrée !
+    const xEnd = door === 'y' ? 2.12 : 2.9;
+    const yEnd = door === 'y' ? 2.9 : 2.12;
+    stoneBase(ctx, ox, oy, P, 0.1, 0.1, xEnd, yEnd, 5, seed + 1);
+    wallQuad(ctx, ox, oy, P, 'y', yEnd, 0.1, xEnd, 5, Hh, wallCol, 'plaster', seed + 2, 3);
+    wallQuad(ctx, ox, oy, P, 'x', xEnd, 0.1, yEnd, 5, Hh, wallCol, 'plaster', seed + 3, 3);
+    halfTimber(ctx, P, 'y', yEnd, 0.1, xEnd, 5, Hh, OAK_MID, 'simple');
+    halfTimber(ctx, P, 'x', xEnd, 0.1, yEnd, 5, Hh, OAK_MID, 'simple');
+    if (door === 'y') {
+      gableTri(ctx, ox, oy, P, 'x', xEnd, 0.1, yEnd, Hh, Hh + Rr - 2, wallCol, 'plaster', seed + 4, OAK_MID);
+      archedDoor(ctx, P, 'y', yEnd, 1.38, 0.34, 16, night, { frame: OAK_DARK, wood: '#6e4024', arch: true, steps: true });
+      leadedWindow(ctx, P, 'y', yEnd, 0.28, 0.78, 9, 18, night, { shutters: shutterCol });
+      flowerBox(ctx, P, 'y', yEnd, 0.24, 0.82, 8, seed + 5);
+      climbingIvy(ctx, P, 'y', yEnd, 0.15, 4, Hh - 4, seed + 6);
+    } else {
+      gableTri(ctx, ox, oy, P, 'y', yEnd, 0.1, xEnd, Hh, Hh + Rr - 2, wallCol, 'plaster', seed + 4, OAK_MID);
+      archedDoor(ctx, P, 'x', xEnd, 1.38, 0.34, 16, night, { frame: OAK_DARK, wood: '#6e4024', arch: true, steps: true });
+      leadedWindow(ctx, P, 'x', xEnd, 0.28, 0.78, 9, 18, night, { shutters: shutterCol });
+      flowerBox(ctx, P, 'x', xEnd, 0.24, 0.82, 8, seed + 5);
+      climbingIvy(ctx, P, 'x', xEnd, 0.15, 4, Hh - 4, seed + 6);
+    }
+
+    // Toit mousse du cottage.
+    const e = 0.18, ze = Hh - 2, zr = Hh + Rr;
+    if (door === 'y') {
+      roofSlope(ctx, ox, oy, P, 'x', -e, xEnd + e, -e, 1.5, ze, zr, roofCol, 'shingles', seed + 10, true);
+      stoneChimney(ctx, P, 0.65, 0.72, 0.42, Hh + 8, zr + 10, '#8d8376');
+      roofSlope(ctx, ox, oy, P, 'x', -e, xEnd + e, yEnd + e, 1.5, ze, zr, roofCol, 'shingles', seed + 11, false);
+      dormerX(ctx, P, 1.1, 2.48, Hh + 3, wallCol, roofCol, night);
+    } else {
+      roofSlope(ctx, ox, oy, P, 'y', -e, yEnd + e, -e, 1.5, ze, zr, roofCol, 'shingles', seed + 10, true);
+      stoneChimney(ctx, P, 0.72, 0.65, 0.42, Hh + 8, zr + 10, '#8d8376');
+      roofSlope(ctx, ox, oy, P, 'y', -e, yEnd + e, xEnd + e, 1.5, ze, zr, roofCol, 'shingles', seed + 11, false);
+    }
+
+    // Serre vitrée en appentis (bois + verrière translucide + plantes visibles à l'intérieur !).
+    const gx0 = door === 'y' ? 2.12 : 0.45, gx1 = door === 'y' ? 2.94 : 2.55;
+    const gy0 = door === 'y' ? 0.55 : 2.12, gy1 = door === 'y' ? 2.68 : 2.94;
+    const gBase = 5, gLow = 14, gHigh = 21;
+    stoneBase(ctx, ox, oy, P, gx0, gy0, gx1, gy1, gBase, seed + 20);
+    const glass = night ? '#d4e89a' : '#8ed0dc';
+    const glassSide = night ? '#b5cf78' : '#6cb4c4';
+    // Parois vitrées avant-gauche et avant-droite.
+    fillPoly(ctx, [P(gx0, gy1, gBase), P(gx1, gy1, gBase), P(gx1, gy1, gLow), P(gx0, gy1, door === 'y' ? gHigh : gLow)], glass);
+    fillPoly(ctx, [P(gx1, gy0, gBase), P(gx1, gy1, gBase), P(gx1, gy1, gLow), P(gx1, gy0, door === 'y' ? gLow : gHigh)], glassSide);
+    // Feuillage luxuriant visible derrière les vitres !
+    for (const t of [0.25, 0.55, 0.8]) {
+      const [px0, py0] = door === 'y' ? P(gx0 + 0.4, gy0 + (gy1 - gy0) * t, 9) : P(gx0 + (gx1 - gx0) * t, gy0 + 0.4, 9);
+      disc(ctx, px0, py0, 4, night ? '#4c8542' : '#3d8a3a');
+      px(ctx, px0 - 1, py0 - 2, '#78c456', 2, 2);
+    }
+    // Toit vitré incliné + meneaux en bois sombre.
+    const rPts: Pt[] = door === 'y'
+      ? [P(gx0, gy0, gHigh), P(gx1, gy0, gLow), P(gx1, gy1, gLow), P(gx0, gy1, gHigh)]
+      : [P(gx0, gy0, gHigh), P(gx1, gy0, gHigh), P(gx1, gy1, gLow), P(gx0, gy1, gLow)];
+    fillPoly(ctx, rPts, night ? '#c6de90' : '#a8e4ed');
+    // Reflets blancs sur le verre.
+    line(ctx, ...P(gx0 + 0.15, gy0 + 0.3, gHigh - 1), ...P(gx1 - 0.15, gy0 + 0.3, gLow + 1), '#eefbff');
+    // Cadre et meneaux de bois de la serre.
+    line(ctx, ...rPts[0], ...rPts[1], OAK_DARK);
+    line(ctx, ...rPts[1], ...rPts[2], OAK_DARK);
+    line(ctx, ...rPts[2], ...rPts[3], OAK_DARK);
+    line(ctx, ...rPts[3], ...rPts[0], OAK_DARK);
+    for (const f of [0.33, 0.66]) {
+      if (door === 'y') {
+        const yy = gy0 + (gy1 - gy0) * f;
+        line(ctx, ...P(gx0, yy, gHigh), ...P(gx1, yy, gLow), OAK_MID);
+        line(ctx, ...P(gx1, yy, gBase), ...P(gx1, yy, gLow), OAK_DARK);
+      } else {
+        const xx = gx0 + (gx1 - gx0) * f;
+        line(ctx, ...P(xx, gy0, gHigh), ...P(xx, gy1, gLow), OAK_MID);
+        line(ctx, ...P(xx, gy1, gBase), ...P(xx, gy1, gLow), OAK_DARK);
+      }
+    }
+    line(ctx, ...P(gx1, gy1, gBase), ...P(gx1, gy1, gLow), OAK_DARK);
+
+    const [lx, ly] = door === 'y' ? P(1.88, yEnd + 0.04, 14) : P(xEnd + 0.04, 1.88, 14);
+    wallLantern(ctx, lx, ly, night);
+    outline(c, OUTLINE);
+    return c;
+  };
+  return { img: make(false), night: make(true), ax: ox, ay: oy };
+}
+
+/** 3 : Véritable tour ronde d'alchimiste en pierre, flèche conique prune et annexe d'entrée voûtée ! */
+function buildWizardTower(door: Face, seed: number): BuildingSprite {
+  const W = 132, ox = 66, oy = 104, H = oy + 54;
+  const roofCol = '#6e3f78';
+  const make = (night: boolean) => {
+    const [c, ctx] = canvas(W, H);
+    const P = makeProj(ox, oy);
+    groundShadow(ctx, P, 0.2, 0.2, 2.85, 2.85);
+
+    // Corps principal : haute tour cylindrique en pierre centrée en (1.38, 1.38) !
+    const [tcx, tBaseY] = P(1.42, 1.42, 0);
+    const r = 19;
+    const tH = 44;
+    const tTopY = tBaseY - tH;
+
+    // Socle biseauté + cylindre maçonné ombré.
+    ellipse(ctx, tcx, tBaseY, r + 2, 9, '#7a7268');
+    fillPolyFn(ctx, [[tcx - r, tBaseY], [tcx + r, tBaseY], [tcx + r, tTopY], [tcx - r, tTopY]], (sx, sy) => {
+      const nx = (sx - tcx) / r;
+      const z = tBaseY - sy;
+      let col = tone('#cfc4b2', -nx * 0.28 - 0.03);
+      const row = Math.floor(z / 5);
+      const cell = Math.floor((sx - tcx + r + (row % 2) * 4) / 7);
+      if (z % 5 === 0 || (sx - tcx + r + (row % 2) * 4) % 7 === 0) col = tone(col, -0.26);
+      else if (h01(cell, row, seed + 3) < 0.22) col = tone(col, -0.1);
+      else if (h01(cell, row, seed + 3) > 0.8) col = tone(col, 0.1);
+      if (z < 6) col = tone(col, -0.18);
+      if (z > tH - 4) col = tone(col, -0.16);
+      return col;
+    });
+    // Corniche de pierre & bandeaux bois sous le toit.
+    ellipse(ctx, tcx, tTopY + 1, r + 2, 8, '#9e9486');
+    ellipse(ctx, tcx, tTopY - 1, r + 2, 8, '#b8ae9e');
+
+    // Fenêtres ogivales lumineuses sur le fût de la tour !
+    for (const [dx, dz] of [[-9, 24], [0, 32], [10, 24]] as const) {
+      const wx = tcx + dx, wy = tBaseY - dz;
+      px(ctx, wx - 3, wy - 7, '#5a524a', 6, 10);
+      px(ctx, wx - 2, wy - 6, night ? '#d59cff' : '#5878a8', 4, 8);
+      px(ctx, wx - 1, wy - 8, '#5a524a', 2, 2);
+      if (night) px(ctx, wx - 1, wy - 5, '#f6e0ff', 2, 3);
+      else px(ctx, wx - 1, wy - 5, '#9ed6f2', 1, 2);
+    }
+
+    // Haute flèche conique prune + lucarne d'observatoire + étoile dorée au sommet !
+    conicalRoof(ctx, tcx, tTopY - 2, r + 6, 10, 40, roofCol, seed + 17, true);
+    // Petite lucarne sur le cône.
+    px(ctx, tcx - 4, tTopY - 22, OAK_DARK, 8, 8);
+    px(ctx, tcx - 3, tTopY - 21, '#dfd4c4', 6, 6);
+    px(ctx, tcx - 2, tTopY - 20, night ? '#9ceeff' : '#6aa4c9', 4, 4);
+    fillPoly(ctx, [[tcx - 5, tTopY - 22], [tcx + 5, tTopY - 22], [tcx, tTopY - 27]], tone(roofCol, 0.14));
+    // Étoile arcanique dorée au faîte.
+    px(ctx, tcx, tTopY - 46, GOLD_HI, 1, 6);
+    px(ctx, tcx - 2, tTopY - 44, GOLD, 5, 1);
+
+    // Annexe basse voûtée devant la tour pour abriter la porte d'entrée.
+    const aH = 18;
+    if (door === 'y') {
+      stoneBase(ctx, ox, oy, P, 0.85, 2.0, 2.15, 2.86, 4, seed + 30);
+      wallQuad(ctx, ox, oy, P, 'y', 2.86, 0.85, 2.15, 4, aH, '#dfd4c4', 'stone', seed + 31, 2);
+      wallQuad(ctx, ox, oy, P, 'x', 2.15, 2.0, 2.86, 4, aH, '#dfd4c4', 'stone', seed + 32, 2);
+      archedDoor(ctx, P, 'y', 2.86, 1.5, 0.34, 14, night, { frame: '#7d756b', wood: '#593524', arch: true, steps: true });
+      roofSlope(ctx, ox, oy, P, 'y', 1.95, 2.98, 0.78, 1.5, aH - 1, aH + 8, roofCol, 'shingles', seed + 33, true);
+      roofSlope(ctx, ox, oy, P, 'y', 1.95, 2.98, 2.22, 1.5, aH - 1, aH + 8, roofCol, 'shingles', seed + 34, false);
+      const [lx, ly] = P(1.98, 2.9, 13);
+      wallLantern(ctx, lx, ly, night, '#c89eff');
+    } else {
+      stoneBase(ctx, ox, oy, P, 2.0, 0.85, 2.86, 2.15, 4, seed + 30);
+      wallQuad(ctx, ox, oy, P, 'x', 2.86, 0.85, 2.15, 4, aH, '#dfd4c4', 'stone', seed + 31, 2);
+      wallQuad(ctx, ox, oy, P, 'y', 2.15, 2.0, 2.86, 4, aH, '#dfd4c4', 'stone', seed + 32, 2);
+      archedDoor(ctx, P, 'x', 2.86, 1.5, 0.34, 14, night, { frame: '#7d756b', wood: '#593524', arch: true, steps: true });
+      roofSlope(ctx, ox, oy, P, 'x', 1.95, 2.98, 0.78, 1.5, aH - 1, aH + 8, roofCol, 'shingles', seed + 33, true);
+      roofSlope(ctx, ox, oy, P, 'x', 1.95, 2.98, 2.22, 1.5, aH - 1, aH + 8, roofCol, 'shingles', seed + 34, false);
+      const [lx, ly] = P(2.9, 1.98, 13);
+      wallLantern(ctx, lx, ly, night, '#c89eff');
+    }
+
+    outline(c, OUTLINE);
+    return c;
+  };
+  return { img: make(false), night: make(true), ax: ox, ay: oy };
+}
+
+/** 4 : Boulangerie à toit brisé (mansardé), auvent rayé de boutique et grand four à pain en dôme ! */
+function buildBakerGambrel(door: Face, seed: number): BuildingSprite {
+  const W = 134, ox = 67, oy = 86, H = oy + 54;
+  const wallCol = '#edd7b4', roofCol = '#c05931', shutterCol = '#3b6d70';
+  const make = (night: boolean) => {
+    const [c, ctx] = canvas(W, H);
+    const P = makeProj(ox, oy);
+    const Hh = 22, zMid = 34, zTop = 43;
+    const other: Face = door === 'y' ? 'x' : 'y';
+    groundShadow(ctx, P, 0.05, 0.05, 3.15, 3.05);
+
+    stoneBase(ctx, ox, oy, P, 0.1, 0.1, 2.85, 2.85, 5, seed + 1);
+    wallQuad(ctx, ox, oy, P, 'y', 2.85, 0.1, 2.85, 5, Hh, wallCol, 'plaster', seed + 2, 3);
+    wallQuad(ctx, ox, oy, P, 'x', 2.85, 0.1, 2.85, 5, Hh, wallCol, 'plaster', seed + 3, 3);
+    halfTimber(ctx, P, 'y', 2.85, 0.1, 2.85, 5, Hh, OAK_MID, 'braced');
+    halfTimber(ctx, P, 'x', 2.85, 0.1, 2.85, 5, Hh, OAK_MID, 'braced');
+
+    // Pignon mansardé (pentagonal) sur la face x.
+    const gPts: Pt[] = [P(2.85, 0.1, Hh), P(2.85, 2.85, Hh), P(2.85, 2.32, zMid), P(2.85, 1.48, zTop), P(2.85, 0.64, zMid)];
+    fillPoly(ctx, gPts, tone(wallCol, -0.22));
+    line(ctx, ...P(2.85, 0.64, zMid), ...P(2.85, 2.32, zMid), OAK_MID);
+    const [rx, ry] = P(2.85, 1.48, zMid - 4);
+    disc(ctx, rx, ry, 3, OAK_DARK);
+    disc(ctx, rx, ry, 2, night ? '#ffd86e' : '#6e9dc4');
+
+    archedDoor(ctx, P, door, 2.85, 1.5, 0.36, 15, night, { frame: OAK_DARK, wood: '#784828', arch: true, steps: true });
+    leadedWindow(ctx, P, door, 2.85, 0.3, 0.85, 8, 16, night, { shutters: shutterCol });
+    leadedWindow(ctx, P, door, 2.85, 2.1, 2.68, 8, 16, night, { shutters: shutterCol });
+    leadedWindow(ctx, P, other, 2.85, 0.45, 1.05, 8, 16, night, { shutters: shutterCol });
+
+    // Auvent rayé rouge & crème au-dessus de la vitrine de la boulangerie !
+    const u0 = 2.02, u1 = 2.76;
+    for (let k = 0; k < 4; k++) {
+      const a = u0 + (u1 - u0) * (k / 4), b = u0 + (u1 - u0) * ((k + 1) / 4);
+      const col = k % 2 === 0 ? '#c44235' : '#f7ebd2';
+      const pts: Pt[] = door === 'y'
+        ? [P(a, 2.85, 19), P(b, 2.85, 19), P(b, 3.18, 15), P(a, 3.18, 15)]
+        : [P(2.85, a, 19), P(2.85, b, 19), P(3.18, b, 15), P(3.18, a, 15)];
+      fillPoly(ctx, pts, col);
+    }
+
+    // Grand four à pain en dôme de pierre sur le côté droit !
+    const [ox0, oy0] = P(2.94, 2.15, 0);
+    ellipse(ctx, ox0 + 4, oy0 - 2, 9, 5, '#8a8072');
+    px(ctx, ox0 - 5, oy0 - 12, '#9e9485', 18, 10);
+    disc(ctx, ox0 + 4, oy0 - 12, 8, '#a69c8c');
+    disc(ctx, ox0 + 3, oy0 - 14, 5, '#bdb3a2');
+    px(ctx, ox0 + 2, oy0 - 26, '#a45f46', 5, 10);
+    px(ctx, ox0 + 5, oy0 - 26, '#7a4432', 2, 10);
+    px(ctx, ox0 + 1, oy0 - 27, '#c27456', 7, 2);
+    px(ctx, ox0 + 4, oy0 - 8, '#26140e', 5, 5);
+    px(ctx, ox0 + 5, oy0 - 7, night ? '#ffa836' : '#e05a24', 3, 3);
+    if (night) px(ctx, ox0 + 5, oy0 - 6, '#fff096', 2, 1);
+
+    // Toit brisé (mansardé) à deux pentes !
+    const e = 0.2;
+    roofSlope(ctx, ox, oy, P, 'x', -e, 2.85 + e, -e, 0.64, Hh - 2, zMid, roofCol, 'shingles', seed + 10, true);
+    roofSlope(ctx, ox, oy, P, 'x', -e, 2.85 + e, 0.64, 1.48, zMid, zTop, roofCol, 'shingles', seed + 11, true);
+    stoneChimney(ctx, P, 2.15, 0.72, 0.44, Hh + 8, zTop + 10, '#a4644c');
+    roofSlope(ctx, ox, oy, P, 'x', -e, 2.85 + e, 2.32, 1.48, zMid, zTop, roofCol, 'shingles', seed + 12, false);
+    roofSlope(ctx, ox, oy, P, 'x', -e, 2.85 + e, 2.85 + e, 2.32, Hh - 2, zMid, roofCol, 'shingles', seed + 13, false);
+
+    const [lx, ly] = door === 'y' ? P(1.92, 2.9, 14) : P(2.9, 1.92, 14);
+    wallLantern(ctx, lx, ly, night);
+    outline(c, OUTLINE);
+    return c;
+  };
+  return { img: make(false), night: make(true), ax: ox, ay: oy };
+}
+
+/** 5 : Chalet forestier alpin en A à toiture très pentue descendant bas et véranda couverte ! */
+function buildAlpineAFrame(door: Face, seed: number): BuildingSprite {
+  const W = 132, ox = 66, oy = 88, H = oy + 54;
+  const wallCol = '#b68352', roofCol = '#3d696e';
+  const make = (night: boolean) => {
+    const [c, ctx] = canvas(W, H);
+    const P = makeProj(ox, oy);
+    const Hh = 15, Rr = 32; // Murs bas + immense toit pentu en A !
+    groundShadow(ctx, P, 0.05, 0.05, 3.05, 3.05);
+
+    stoneBase(ctx, ox, oy, P, 0.1, 0.1, 2.9, 2.9, 4, seed + 1);
+    wallQuad(ctx, ox, oy, P, 'y', 2.9, 0.1, 2.9, 4, Hh, wallCol, 'planks', seed + 2, 2);
+    wallQuad(ctx, ox, oy, P, 'x', 2.9, 0.1, 2.9, 4, Hh, wallCol, 'planks', seed + 3, 2);
+
+    // Grand pignon triangulaire en rondins (face 'y' si porte sur 'y', sinon face 'x') !
+    const ridgeY = door === 'y';
+    if (ridgeY) {
+      gableTri(ctx, ox, oy, P, 'y', 2.9, 0.1, 2.9, Hh, Hh + Rr - 2, wallCol, 'planks', seed + 4, OAK_DARK);
+      archedDoor(ctx, P, 'y', 2.9, 1.5, 0.36, 15, night, { frame: OAK_DARK, wood: '#663c20', arch: false, steps: true });
+      leadedWindow(ctx, P, 'y', 2.9, 0.48, 0.96, 7, 14, night);
+      leadedWindow(ctx, P, 'y', 2.9, 2.04, 2.52, 7, 14, night);
+      // Grande fenêtre triangulaire / haute dans le pignon du chalet !
+      leadedWindow(ctx, P, 'y', 2.9, 1.15, 1.85, 20, 31, night);
+      firewoodStack(ctx, P, 'x', 2.9, 0.85, 2.15);
+      climbingIvy(ctx, P, 'x', 2.9, 0.25, 3, Hh - 2, seed + 5);
+    } else {
+      gableTri(ctx, ox, oy, P, 'x', 2.9, 0.1, 2.9, Hh, Hh + Rr - 2, wallCol, 'planks', seed + 4, OAK_DARK);
+      archedDoor(ctx, P, 'x', 2.9, 1.5, 0.36, 15, night, { frame: OAK_DARK, wood: '#663c20', arch: false, steps: true });
+      leadedWindow(ctx, P, 'x', 2.9, 0.48, 0.96, 7, 14, night);
+      leadedWindow(ctx, P, 'x', 2.9, 2.04, 2.52, 7, 14, night);
+      leadedWindow(ctx, P, 'x', 2.9, 1.15, 1.85, 20, 31, night);
+      firewoodStack(ctx, P, 'y', 2.9, 0.85, 2.15);
+      climbingIvy(ctx, P, 'y', 2.9, 0.25, 3, Hh - 2, seed + 5);
+    }
+
+    const e = 0.26, ze = Hh - 3, zr = Hh + Rr;
+    if (ridgeY) {
+      roofSlope(ctx, ox, oy, P, 'y', -e, 3 + e, -e, 1.5, ze, zr, roofCol, 'slate', seed + 10, true);
+      stoneChimney(ctx, P, 0.65, 0.9, 0.48, Hh + 8, zr + 8, '#847b70');
+      roofSlope(ctx, ox, oy, P, 'y', -e, 3 + e, 3 + e, 1.5, ze, zr, roofCol, 'slate', seed + 11, false);
+      woodPorchY(ctx, P, 1.5, 2.9, 16, roofCol, night);
+    } else {
+      roofSlope(ctx, ox, oy, P, 'x', -e, 3 + e, -e, 1.5, ze, zr, roofCol, 'slate', seed + 10, true);
+      stoneChimney(ctx, P, 0.9, 0.65, 0.48, Hh + 8, zr + 8, '#847b70');
+      roofSlope(ctx, ox, oy, P, 'x', -e, 3 + e, 3 + e, 1.5, ze, zr, roofCol, 'slate', seed + 11, false);
+      woodPorchX(ctx, P, 1.5, 2.9, 16, roofCol, night);
+    }
+    outline(c, OUTLINE);
+    return c;
+  };
+  return { img: make(false), night: make(true), ax: ox, ay: oy };
+}
+
+/** 7 : Donjon-logis du gardien — tour de guet crénelée en pierre + corps de garde à toit d'ardoise ! */
+function buildStoneKeep(door: Face, seed: number): BuildingSprite {
+  const W = 132, ox = 66, oy = 96, H = oy + 54;
+  const wallCol = '#b2aa9c', roofCol = '#3b5882';
+  const make = (night: boolean) => {
+    const [c, ctx] = canvas(W, H);
+    const P = makeProj(ox, oy);
+    const Hh = 24, Rr = 18;
+    groundShadow(ctx, P, 0.05, 0.05, 3.05, 3.05);
+
+    // Corps de garde principal (basse maçonnerie + ardoise).
+    stoneBase(ctx, ox, oy, P, 0.1, 0.1, 2.9, 2.9, 5, seed + 1);
+    wallQuad(ctx, ox, oy, P, 'y', 2.9, 0.1, 2.9, 5, Hh, wallCol, 'stone', seed + 2, 3);
+    wallQuad(ctx, ox, oy, P, 'x', 2.9, 0.1, 2.9, 5, Hh, wallCol, 'stone', seed + 3, 3);
+    stoneQuoins(ctx, P, 'y', 2.9, 0.1, 1, 5, Hh, '#ccc3b2');
+    stoneQuoins(ctx, P, 'x', 2.9, 2.9, -1, 5, Hh, '#b8af9e');
+    gableTri(ctx, ox, oy, P, 'x', 2.9, 0.1, 2.9, Hh, Hh + Rr - 2, wallCol, 'stone', seed + 4);
+
+    const other: Face = door === 'y' ? 'x' : 'y';
+    archedDoor(ctx, P, door, 2.9, 1.5, 0.38, 16, night, { frame: '#7d776e', wood: '#573621', arch: true, steps: true });
+    leadedWindow(ctx, P, door, 2.9, 0.38, 0.84, 10, 18, night, { shutters: '#7a4a2a', gothic: true });
+    leadedWindow(ctx, P, door, 2.9, 2.16, 2.62, 10, 18, night, { shutters: '#7a4a2a', gothic: true });
+    leadedWindow(ctx, P, other, 2.9, 0.55, 1.05, 10, 18, night, { gothic: true });
+    leadedWindow(ctx, P, other, 2.9, 1.9, 2.4, 10, 18, night, { gothic: true });
+    climbingIvy(ctx, P, other, 2.9, 0.2, 4, Hh - 4, seed + 5);
+
+    const e = 0.18, ze = Hh - 2, zr = Hh + Rr;
+    roofSlope(ctx, ox, oy, P, 'x', -e, 3 + e, -e, 1.5, ze, zr, roofCol, 'slate', seed + 10, true);
+    roofSlope(ctx, ox, oy, P, 'x', -e, 3 + e, 3 + e, 1.5, ze, zr, roofCol, 'slate', seed + 11, false);
+
+    // Haute tour de guet carrée crénelée ancrée sur l'angle nord-ouest (x=0.1..1.45, y=0.1..1.65) !
+    const tH = 48;
+    wallQuad(ctx, ox, oy, P, 'y', 1.65, 0.1, 1.45, 5, tH, '#aba395', 'stone', seed + 20, 2);
+    wallQuad(ctx, ox, oy, P, 'x', 1.45, 0.1, 1.65, 5, tH, '#aba395', 'stone', seed + 21, 2);
+    stoneQuoins(ctx, P, 'y', 1.65, 0.1, 1, 5, tH, '#ccc3b2');
+    // Plate-forme plate + créneaux (merlons en pierre) tout autour !
+    fillPoly(ctx, [P(0.06, 0.06, tH), P(1.5, 0.06, tH), P(1.5, 1.7, tH), P(0.06, 1.7, tH)], '#8e8679');
+    for (const [mx0, my0, mx1, my1] of [
+      [0.06, 0.06, 0.42, 0.34], [0.64, 0.06, 0.98, 0.34], [1.18, 0.06, 1.5, 0.34],
+      [0.06, 0.68, 0.34, 1.05], [0.06, 1.36, 0.42, 1.7], [0.64, 1.36, 0.98, 1.7],
+      [1.18, 1.36, 1.5, 1.7], [1.22, 0.68, 1.5, 1.05],
+    ] as const) {
+      box3(ctx, P, mx0, my0, mx1, my1, tH, tH + 5, '#b8b0a2', '#d4ccb8');
+    }
+    // Meurtrières et bannière du gardien !
+    const [slX, slY] = P(0.76, 1.65, 34);
+    px(ctx, slX - 1, slY - 5, '#2b2622', 2, 9);
+    if (night) px(ctx, slX - 1, slY - 3, '#ffcf66', 2, 4);
+    const [bnX, bnY] = P(0.78, 1.67, 25);
+    bannerAt(ctx, bnX, bnY, '#2e4d82', GOLD);
+    // Mât et fanion flottant au sommet du donjon !
+    const [flX, flY] = P(0.75, 0.85, tH + 2);
+    line(ctx, flX, flY, flX, flY - 14, IRON);
+    fillPoly(ctx, [[flX + 1, flY - 14], [flX + 11, flY - 11], [flX + 1, flY - 8]], '#a83438');
+    px(ctx, flX + 2, flY - 12, GOLD_HI, 3, 1);
+
+    if (door === 'y') woodPorchY(ctx, P, 1.5, 2.9, 16, roofCol, night);
+    else woodPorchX(ctx, P, 1.5, 2.9, 15, roofCol, night);
+    outline(c, OUTLINE);
+    return c;
+  };
+  return { img: make(false), night: make(true), ax: ox, ay: oy };
+}
+
 function buildAgentHouse(variant: number, door: Face): BuildingSprite {
-  const arch = ARCHETYPES[variant % ARCHETYPES.length];
-  const W = 132, ox = 66, oy = arch.turret ? 96 : 82, H = oy + 54;
+  const archIdx = variant % ARCHETYPES.length;
   const seed = hash(`house:${variant}:${door}`);
+  // 5 silhouettes architecturales dédiées pour briser la monotonie des maisons rectangulaires !
+  if (archIdx === 0) return buildLCottage(door, seed);
+  if (archIdx === 2) return buildHerbalistGreenhouse(door, seed);
+  if (archIdx === 3) return buildWizardTower(door, seed);
+  if (archIdx === 4) return buildBakerGambrel(door, seed);
+  if (archIdx === 5) return buildAlpineAFrame(door, seed);
+  if (archIdx === 7) return buildStoneKeep(door, seed);
+
+  // Archétypes 1 (encorbellement haut à pignon à gradins) et 6 (manoir bourgeois à double lucarne & girouette).
+  const arch = ARCHETYPES[archIdx];
+  const W = 132, ox = 66, oy = arch.jetted ? 90 : 84, H = oy + 54;
 
   const make = (night: boolean) => {
     const [c, ctx] = canvas(W, H);
     const P = makeProj(ox, oy);
-    const Hh = arch.jetted ? 28 : arch.ridgeAlongY ? 27 : 25;
-    const Rr = arch.roofTex === 'thatch' ? 23 : 20;
+    const Hh = arch.jetted ? 31 : 26;
+    const Rr = arch.jetted ? 23 : 20;
 
     groundShadow(ctx, P, 0.05, 0.05, 3.05, 3.05);
 
     if (arch.jetted) {
-      wallQuad(ctx, ox, oy, P, 'y', 2.8, 0.2, 2.8, 0, 12, '#9c9384', 'stone', seed + 1, 2);
-      wallQuad(ctx, ox, oy, P, 'x', 2.8, 0.2, 2.8, 0, 12, '#9c9384', 'stone', seed + 2, 2);
-      wallQuad(ctx, ox, oy, P, 'y', 2.94, 0.08, 2.94, 12, Hh, arch.wallCol, arch.wallTex, seed + 3, 3);
-      wallQuad(ctx, ox, oy, P, 'x', 2.94, 0.08, 2.94, 12, Hh, arch.wallCol, arch.wallTex, seed + 4, 3);
-      for (let u = 0.3; u <= 2.7; u += 0.6) {
-        px(ctx, ...P(u, 2.9, 11), OAK_DARK, 2, 2);
-        px(ctx, ...P(2.9, u, 11), '#351f12', 2, 2);
+      // Maison de ville haute et élancée à encorbellement et pignon à gradins !
+      wallQuad(ctx, ox, oy, P, 'y', 2.74, 0.26, 2.74, 0, 13, '#9c9384', 'stone', seed + 1, 2);
+      wallQuad(ctx, ox, oy, P, 'x', 2.74, 0.26, 2.74, 0, 13, '#9c9384', 'stone', seed + 2, 2);
+      wallQuad(ctx, ox, oy, P, 'y', 2.94, 0.12, 2.94, 13, Hh, arch.wallCol, arch.wallTex, seed + 3, 3);
+      wallQuad(ctx, ox, oy, P, 'x', 2.94, 0.12, 2.94, 13, Hh, arch.wallCol, arch.wallTex, seed + 4, 3);
+      for (let u = 0.32; u <= 2.72; u += 0.56) {
+        px(ctx, ...P(u, 2.9, 12), OAK_DARK, 2, 2);
+        px(ctx, ...P(2.9, u, 12), '#351f12', 2, 2);
       }
       if (arch.timber) {
-        halfTimber(ctx, P, 'y', 2.94, 0.08, 2.94, 12, Hh, OAK_MID, arch.timber);
-        halfTimber(ctx, P, 'x', 2.94, 0.08, 2.94, 12, Hh, OAK_MID, arch.timber);
+        halfTimber(ctx, P, 'y', 2.94, 0.12, 2.94, 13, Hh, OAK_MID, arch.timber);
+        halfTimber(ctx, P, 'x', 2.94, 0.12, 2.94, 13, Hh, OAK_MID, arch.timber);
       }
     } else {
       stoneBase(ctx, ox, oy, P, 0.1, 0.1, 2.9, 2.9, 5, seed + 1);
@@ -1377,134 +1837,70 @@ function buildAgentHouse(variant: number, door: Face): BuildingSprite {
       if (arch.timber) {
         halfTimber(ctx, P, 'y', 2.9, 0.1, 2.9, 5, Hh, OAK_MID, arch.timber);
         halfTimber(ctx, P, 'x', 2.9, 0.1, 2.9, 5, Hh, OAK_MID, arch.timber);
-      } else if (arch.wallTex === 'stone') {
-        stoneQuoins(ctx, P, 'y', 2.9, 0.1, 1, 5, Hh, '#ccc3b2');
-        stoneQuoins(ctx, P, 'x', 2.9, 2.9, -1, 5, Hh, '#b8af9e');
       }
     }
 
     const wallPos = arch.jetted ? 2.94 : 2.9;
-    if (arch.ridgeAlongY) {
-      gableTri(ctx, ox, oy, P, 'y', wallPos, 0.1, 2.9, Hh, Hh + Rr - 2, arch.wallCol, arch.wallTex, seed + 5, arch.timber ? OAK_MID : undefined);
-      const [rx, ry] = P(1.5, wallPos, Hh + 6);
-      disc(ctx, rx, ry, 3, OAK_DARK);
-      disc(ctx, rx, ry, 2, night ? '#ffd86e' : '#6e9dc4');
-    } else {
-      gableTri(ctx, ox, oy, P, 'x', wallPos, 0.1, 2.9, Hh, Hh + Rr - 2, arch.wallCol, arch.wallTex, seed + 5, arch.timber ? OAK_MID : undefined);
-      if (variant % 3 === 1) {
-        const [rx, ry] = P(wallPos, 1.5, Hh + 6);
-        disc(ctx, rx, ry, 3, OAK_DARK);
-        disc(ctx, rx, ry, 2, night ? '#ffd86e' : '#6e9dc4');
-      }
-    }
+    gableTri(ctx, ox, oy, P, 'x', wallPos, 0.12, 2.92, Hh, Hh + Rr - 2, arch.wallCol, arch.wallTex, seed + 5, arch.timber ? OAK_MID : undefined);
+    const [rx, ry] = P(wallPos, 1.5, Hh + 7);
+    disc(ctx, rx, ry, 3, OAK_DARK);
+    disc(ctx, rx, ry, 2, night ? '#ffd86e' : '#6e9dc4');
 
-    const doorPos = arch.jetted ? 2.8 : 2.9;
-    const winZ0 = arch.jetted ? 15 : 9;
-    const winZ1 = arch.jetted ? 23 : 18;
+    const doorPos = arch.jetted ? 2.74 : 2.9;
+    const winZ0 = arch.jetted ? 16 : 9;
+    const winZ1 = arch.jetted ? 25 : 18;
     const other: Face = door === 'y' ? 'x' : 'y';
 
     archedDoor(ctx, P, door, doorPos, 1.5, 0.36, arch.jetted ? 12 : 16, night, {
-      frame: arch.wallTex === 'stone' ? '#8f8778' : OAK_DARK,
+      frame: OAK_DARK,
       wood: variant % 2 ? '#784828' : '#683d22',
-      arch: variant % 3 !== 2,
-      steps: variant % 2 === 0,
+      arch: true,
+      steps: true,
     });
 
     if (arch.jetted) {
-      leadedWindow(ctx, P, door, wallPos, 0.35, 0.82, winZ0, winZ1, night, { shutters: arch.shutterCol });
+      leadedWindow(ctx, P, door, wallPos, 0.34, 0.82, winZ0, winZ1, night, { shutters: arch.shutterCol });
       leadedWindow(ctx, P, door, wallPos, 1.25, 1.75, winZ0, winZ1, night);
-      leadedWindow(ctx, P, door, wallPos, 2.18, 2.65, winZ0, winZ1, night, { shutters: arch.shutterCol });
+      leadedWindow(ctx, P, door, wallPos, 2.18, 2.66, winZ0, winZ1, night, { shutters: arch.shutterCol });
       leadedWindow(ctx, P, other, wallPos, 0.55, 1.08, winZ0, winZ1, night, { shutters: arch.shutterCol });
       leadedWindow(ctx, P, other, wallPos, 1.92, 2.45, winZ0, winZ1, night, { shutters: arch.shutterCol });
       leadedWindow(ctx, P, other, doorPos, 1.25, 1.75, 4, 10, night);
     } else {
-      leadedWindow(ctx, P, door, wallPos, 0.32, 0.78, winZ0, winZ1, night, { shutters: arch.shutterCol, gothic: arch.turret });
-      leadedWindow(ctx, P, door, wallPos, 2.22, 2.68, winZ0, winZ1, night, { shutters: arch.shutterCol, gothic: arch.turret });
+      leadedWindow(ctx, P, door, wallPos, 0.3, 0.82, winZ0, winZ1, night, { shutters: arch.shutterCol });
+      leadedWindow(ctx, P, door, wallPos, 2.18, 2.7, winZ0, winZ1, night, { shutters: arch.shutterCol });
       leadedWindow(ctx, P, other, wallPos, 0.55, 1.08, winZ0, winZ1, night, { shutters: arch.shutterCol });
-      if (!arch.breadOven) leadedWindow(ctx, P, other, wallPos, 1.9, 2.42, winZ0, winZ1, night, { shutters: arch.shutterCol });
+      leadedWindow(ctx, P, other, wallPos, 1.9, 2.42, winZ0, winZ1, night, { shutters: arch.shutterCol });
+      flowerBox(ctx, P, door, wallPos, 0.26, 0.86, winZ0 - 1, seed + 10);
+      flowerBox(ctx, P, door, wallPos, 2.14, 2.74, winZ0 - 1, seed + 20);
     }
 
-    if (arch.flowerBoxes && !arch.jetted) {
-      flowerBox(ctx, P, door, wallPos, 0.28, 0.82, winZ0 - 1, seed + 10);
-      flowerBox(ctx, P, door, wallPos, 2.18, 2.72, winZ0 - 1, seed + 20);
-    }
-    if (arch.ivy) {
-      climbingIvy(ctx, P, other, wallPos, 0.25, 3, Hh - 3, seed + 30);
-      climbingIvy(ctx, P, door, wallPos, 0.16, 4, Hh - 5, seed + 31);
-    }
-    if (arch.firewood) {
-      firewoodStack(ctx, P, other, wallPos, 1.15, 2.05);
-    }
-    if (arch.breadOven) {
-      // Four à pain arrondi en pierre + conduit de brique + bouche ardente !
-      const [ox0, oy0] = P(2.95, 2.25, 0);
-      ellipse(ctx, ox0 + 3, oy0 - 2, 7, 4, '#8d8375');
-      px(ctx, ox0 - 4, oy0 - 10, '#9e9485', 14, 8);
-      ellipse(ctx, ox0 + 3, oy0 - 10, 7, 4, '#b8ae9e');
-      disc(ctx, ox0 + 3, oy0 - 11, 6, '#9c9284');
-      // Petit conduit de cheminée du four à pain.
-      px(ctx, ox0 + 1, oy0 - 21, '#9c5c44', 4, 7);
-      px(ctx, ox0 + 3, oy0 - 21, '#7a4432', 2, 7);
-      px(ctx, ox0, oy0 - 22, '#b86e50', 6, 1);
-      // Bouche chaude du four.
-      px(ctx, ox0 + 3, oy0 - 7, '#2e1912', 4, 4);
-      px(ctx, ox0 + 4, oy0 - 6, night ? '#ff9c30' : '#db5624', 2, 2);
-      if (night) px(ctx, ox0 + 4, oy0 - 6, '#ffe680', 1, 1);
-    }
-
-    // Toiture !
-    const e = arch.roofTex === 'thatch' ? 0.28 : 0.2;
+    const e = 0.2;
     const zr = Hh + Rr, ze = Hh - 2;
     const chX = arch.chimneySide === 'left' ? 0.65 : 2.15;
-    if (arch.ridgeAlongY) {
-      roofSlope(ctx, ox, oy, P, 'y', -e, 3 + e, -e, 1.5, ze, zr, arch.roofCol, arch.roofTex, seed + 40, true);
-      if (!arch.turret) stoneChimney(ctx, P, 0.75, 0.75, 0.45, Hh + 8, zr + 10, arch.chimneyCol);
-      roofSlope(ctx, ox, oy, P, 'y', -e, 3 + e, 3 + e, 1.5, ze, zr, arch.roofCol, arch.roofTex, seed + 41, false);
+    roofSlope(ctx, ox, oy, P, 'x', -e, 3 + e, -e, 1.5, ze, zr, arch.roofCol, arch.roofTex, seed + 40, true);
+    stoneChimney(ctx, P, chX, 0.75, 0.45, Hh + 8, zr + 10, arch.chimneyCol);
+    roofSlope(ctx, ox, oy, P, 'x', -e, 3 + e, 3 + e, 1.5, ze, zr, arch.roofCol, arch.roofTex, seed + 41, false);
+
+    if (arch.jetted) {
+      // Pignon flamand à gradins sculptés le long de la rive est !
+      for (const [u0, u1, zTop] of [
+        [0.18, 0.62, Hh + 7], [0.62, 1.08, Hh + 15], [1.08, 1.92, zr + 3],
+        [1.92, 2.38, Hh + 15], [2.38, 2.82, Hh + 7],
+      ] as const) {
+        box3(ctx, P, 2.88, u0, 3.04, u1, Hh + 1, zTop, '#cfc4b2', '#e8decb');
+      }
     } else {
-      roofSlope(ctx, ox, oy, P, 'x', -e, 3 + e, -e, 1.5, ze, zr, arch.roofCol, arch.roofTex, seed + 40, true);
-      if (!arch.turret) stoneChimney(ctx, P, chX, 0.75, 0.45, Hh + 8, zr + 10, arch.chimneyCol);
-      roofSlope(ctx, ox, oy, P, 'x', -e, 3 + e, 3 + e, 1.5, ze, zr, arch.roofCol, arch.roofTex, seed + 41, false);
-      if (arch.roofTex === 'thatch') {
-        for (const u of [0.3, 1.5, 2.7]) {
-          const [rx, ry] = P(u, 1.5, zr);
-          line(ctx, rx - 2, ry - 3, rx + 2, ry + 1, OAK_DARK);
-          line(ctx, rx + 2, ry - 3, rx - 2, ry + 1, OAK_MID);
-        }
-      }
-      if (arch.dormer) {
-        dormerX(ctx, P, 1.5, 2.52, Hh + 3, arch.wallCol, arch.roofCol, night);
-      }
+      // Manoir bourgeois : double lucarne sur le toit cramoisi + girouette dorée !
+      dormerX(ctx, P, 0.85, 2.52, Hh + 3, arch.wallCol, arch.roofCol, night);
+      dormerX(ctx, P, 2.15, 2.52, Hh + 3, arch.wallCol, arch.roofCol, night);
+      const [wx, wy] = P(1.5, 1.5, zr + 2);
+      line(ctx, wx, wy, wx, wy - 9, GOLD);
+      px(ctx, wx - 3, wy - 8, GOLD_HI, 7, 1);
+      px(ctx, wx + 2, wy - 9, GOLD_HI, 2, 3);
     }
 
-    // Porche ou lanterne dessiné APRÈS la gouttière pour ne jamais être coupé par le toit !
-    if (arch.porch) {
-      if (door === 'y') woodPorchY(ctx, P, 1.5, wallPos, 16, arch.roofCol, night);
-      else woodPorchX(ctx, P, 1.5, wallPos, 15, arch.roofCol, night);
-    } else {
-      const [lx, ly] = door === 'y' ? P(2.02, wallPos + 0.04, 14) : P(wallPos + 0.04, 2.02, 14);
-      wallLantern(ctx, lx, ly, night);
-    }
-
-    // Tourelle pointue d'alchimiste ancrée avec corniche de pierre !
-    if (arch.turret) {
-      const [tcx, tBaseY] = P(2.42, 0.62, 0);
-      const tTopY = tBaseY - (zr + 9);
-      const tBotY = tBaseY - (Hh - 1);
-      const r = 9;
-      ellipse(ctx, tcx, tBotY, r + 1, 3, '#9a9082');
-      fillPolyFn(ctx, [[tcx - r, tBotY], [tcx + r, tBotY], [tcx + r, tTopY], [tcx - r, tTopY]], (sx, sy) => {
-        const nx = (sx - tcx) / r;
-        let colPx = tone('#d9cfc0', -nx * 0.24 - 0.04);
-        if ((tBotY - sy) % 4 === 0) colPx = tone(colPx, -0.2);
-        return colPx;
-      });
-      ellipse(ctx, tcx, tTopY + 1, r + 1, 3, '#b8ae9e');
-      px(ctx, tcx - 2, tTopY + 5, OAK_DARK, 4, 8);
-      px(ctx, tcx - 1, tTopY + 6, night ? '#d094ff' : '#5e78a8', 2, 6);
-      if (night) px(ctx, tcx - 1, tTopY + 7, '#f5d4ff', 1, 2);
-      conicalRoof(ctx, tcx, tTopY, r + 3, 4, 24, arch.roofCol, seed + 55, true);
-      px(ctx, tcx, tTopY - 26, GOLD_HI, 1, 3);
-    }
+    const [lx, ly] = door === 'y' ? P(2.02, wallPos + 0.04, 14) : P(wallPos + 0.04, 2.02, 14);
+    wallLantern(ctx, lx, ly, night);
 
     outline(c, OUTLINE);
     return c;

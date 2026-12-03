@@ -76,9 +76,10 @@ const TAPESTRY_COLORS = [
 const WALL_H = 48;
 
 /**
- * Pan de mur d'intérieur avec 8 variantes de décor :
+ * Pan de mur d'intérieur avec 10 variantes de décor :
  * 0 nu, 1 fenêtre cintrée/vitrail, 2 tapisserie héraldique, 3 torche/applique,
- * 4 bouclier & épées, 5 carte ancienne encadrée, 6 étagère d'herbes/potions, 7 horloge dorée.
+ * 4 bouclier & épées, 5 carte ancienne encadrée, 6 étagère d'herbes/potions, 7 horloge dorée,
+ * 8 cloison basse (séparation d'ailes en coupe), 9 pilier d'arche.
  */
 export function interiorWall(side: 'x' | 'y', variant: number, wallTone: number): Sprite {
   const ox = side === 'x' ? 6 : 22, oy = WALL_H + 4;
@@ -90,7 +91,39 @@ export function interiorWall(side: 'x' | 'y', variant: number, wallTone: number)
   const isWood = idx === 5;
   const isArcane = idx === 9 || idx === 3;
   const Q = (t: number, z: number): Pt => (side === 'x' ? P(t, 0.25, z) : P(0.25, t, z));
+  const T = (a: number, b: number, z = WALL_H): Pt => (side === 'x' ? P(a, b, z) : P(b, a, z));
   const face = side === 'x' ? color : tone(color, -0.15);
+
+  if (variant === 8) {
+    // Cloison basse en coupe (16 px) : sépare deux zones sans jamais cacher les personnages derrière.
+    const lowH = 16;
+    const base = isStone ? tone(face, -0.1) : idx === 13 ? '#5a3d28' : idx === 10 ? '#693c28' : '#7a4d2c';
+    fillPoly(ctx, [Q(0, 0), Q(1, 0), Q(1, lowH), Q(0, lowH)], tone(base, side === 'x' ? 0 : -0.15));
+    if (isStone) {
+      for (const z of [5, 11]) line(ctx, ...Q(0, z), ...Q(1, z), tone(base, -0.3));
+      line(ctx, ...Q(0.5, 0), ...Q(0.5, 5), tone(base, -0.28));
+      line(ctx, ...Q(0.25, 5), ...Q(0.25, 11), tone(base, -0.28));
+      line(ctx, ...Q(0.75, 5), ...Q(0.75, 11), tone(base, -0.28));
+    } else {
+      line(ctx, ...Q(0.05, 1), ...Q(0.05, lowH - 2), tone(base, -0.26));
+      line(ctx, ...Q(0.5, 1), ...Q(0.5, lowH - 2), tone(base, -0.24));
+      line(ctx, ...Q(0.95, 1), ...Q(0.95, lowH - 2), tone(base, -0.26));
+    }
+    fillPoly(ctx, [T(0, 0, lowH), T(1, 0, lowH), T(1, 0.25, lowH), T(0, 0.25, lowH)], isStone ? '#8c867d' : '#a87442');
+    line(ctx, ...Q(0, lowH), ...Q(1, lowH), isStone ? '#b8b0a4' : idx === 10 || idx === 13 ? GOLD : '#c9975f');
+    return { img: c, ax: ox, ay: oy };
+  }
+
+  if (variant === 9) {
+    // Pilier d'arche sculpté (encadre les passages entre deux ailes d'un même bâtiment).
+    const pilCol = isStone ? '#8a837a' : '#734828';
+    const x0 = side === 'x' ? 0.34 : 0.02, x1 = side === 'x' ? 0.66 : 0.26;
+    const y0 = side === 'x' ? 0.02 : 0.34, y1 = side === 'x' ? 0.26 : 0.66;
+    cube(ctx, P, x0 - 0.04, y0 - 0.04, x1 + 0.04, y1 + 0.04, 0, 5, tone(pilCol, -0.18));
+    cube(ctx, P, x0, y0, x1, y1, 5, 38, pilCol);
+    cube(ctx, P, x0 - 0.05, y0 - 0.05, x1 + 0.05, y1 + 0.05, 38, 43, isStone ? '#a69e92' : GOLD);
+    return { img: c, ax: ox, ay: oy };
+  }
 
   const pts: Pt[] = [Q(0, 0), Q(1, 0), Q(1, WALL_H), Q(0, WALL_H)];
   fillPolyFn(ctx, pts, (sx, sy) => {
@@ -135,7 +168,6 @@ export function interiorWall(side: 'x' | 'y', variant: number, wallTone: number)
   }
 
   // Sommet du mur (épaisseur).
-  const T = (a: number, b: number): Pt => (side === 'x' ? P(a, b, WALL_H) : P(b, a, WALL_H));
   fillPoly(ctx, [T(0, 0), T(1, 0), T(1, 0.25), T(0, 0.25)], isStone ? '#423d3a' : '#4a2e1b');
 
   const [tapA, tapB] = TAPESTRY_COLORS[idx % TAPESTRY_COLORS.length];
@@ -798,6 +830,170 @@ export function kanban(variant: number): Sprite {
       px(ctx, px0, py0, '#faf1da', 5, 4);
       px(ctx, px0 + 1, py0, seals[k], 2, 1);
     }
+  }
+  outline(c, OUTLINE);
+  return { img: c, ax: ox, ay: oy };
+}
+
+/** Grand arrière-bar / vaisselier garni de fioles, bouteilles colorées et chopes (taverne, apothicaire). */
+export function barback(variant: number): Sprite {
+  const ox = 18, oy = 50;
+  const [c, ctx] = canvas(64, oy + 28);
+  const P = proj(ox, oy);
+  const wood = variant % 2 ? '#613c24' : '#784b2a';
+  // Corps principal & fronton sculpté.
+  cube(ctx, P, 0.05, 0.04, 1.95, 0.56, 0, 38, wood, tone(wood, 0.14));
+  // Fronton cintré doré au sommet.
+  fillPoly(ctx, [P(0.25, 0.56, 38), P(1.75, 0.56, 38), P(1.45, 0.56, 44), P(1.0, 0.56, 46), P(0.55, 0.56, 44)], tone(wood, -0.05));
+  px(ctx, ...P(1.0, 0.56, 43), GOLD_HI, 3, 2);
+  // Niche sombre à deux étagères remplies de bouteilles & chopes colorées !
+  fillPoly(ctx, [P(0.14, 0.56, 14), P(1.86, 0.56, 14), P(1.86, 0.56, 35), P(0.14, 0.56, 35)], '#2b1a12');
+  line(ctx, ...P(0.14, 0.56, 24), ...P(1.86, 0.56, 24), OAK_LIGHT);
+  const bottles = ['#d94343', '#49a6e0', '#58b84e', '#e3a638', '#a85cd6', '#e06b38', '#48c4b8'];
+  for (let row = 0; row < 2; row++) {
+    const bz = row === 0 ? 15 : 25;
+    for (let i = 0; i < 8; i++) {
+      const t = 0.22 + i * 0.21;
+      const col = bottles[(i + row * 3 + variant) % bottles.length];
+      const [bx, by] = P(t, 0.56, bz);
+      px(ctx, bx - 1, by - 5, col, 3, 5);
+      px(ctx, bx, by - 7, '#f2e8d2', 1, 2);
+      px(ctx, bx - 1, by - 4, tone(col, 0.3), 1, 2);
+    }
+  }
+  // Comptoir bas intégré avec petits tiroirs.
+  cube(ctx, P, 0.04, 0.04, 1.96, 0.62, 0, 13, tone(wood, 0.08), '#ad7c4b');
+  for (const t of [0.35, 1.0, 1.65]) px(ctx, ...P(t, 0.62, 8), GOLD, 2, 1);
+  outline(c, OUTLINE);
+  return { img: c, ax: ox, ay: oy };
+}
+
+/** Coffre-fort / chambre forte blindée de la mairie (fer riveté, roue dorée). */
+export function vault(): Sprite {
+  const ox = 18, oy = 46;
+  const [c, ctx] = canvas(64, oy + 28);
+  const P = proj(ox, oy);
+  // Caisson d'acier massif riveté.
+  cube(ctx, P, 0.14, 0.06, 1.86, 0.86, 0, 34, '#6e7580', '#969ea8');
+  // Cadre de la porte blindée.
+  fillPoly(ctx, [P(0.28, 0.86, 3), P(1.72, 0.86, 3), P(1.72, 0.86, 31), P(0.28, 0.86, 31)], '#555b66');
+  fillPoly(ctx, [P(0.36, 0.86, 5), P(1.64, 0.86, 5), P(1.64, 0.86, 29), P(0.36, 0.86, 29)], '#7c8491');
+  // Charnières de fer et rivets.
+  for (const z of [9, 25]) {
+    px(ctx, ...P(0.3, 0.86, z), IRON, 3, 4);
+    px(ctx, ...P(1.66, 0.86, z), '#454a54', 2, 2);
+  }
+  // Grande roue de verrouillage dorée au centre !
+  const [wx, wy] = P(1.02, 0.86, 17);
+  disc(ctx, wx, wy, 5, GOLD);
+  disc(ctx, wx, wy, 3, '#555b66');
+  line(ctx, wx - 4, wy, wx + 4, wy, GOLD_HI);
+  line(ctx, wx, wy - 4, wx, wy + 4, GOLD_HI);
+  disc(ctx, wx, wy, 1, GOLD_HI);
+  outline(c, OUTLINE);
+  return { img: c, ax: ox, ay: oy };
+}
+
+/** Tabouret rond de taverne ou de comptoir avec coussin coloré. */
+export function stool(variant: number): Sprite {
+  const [c, ctx] = canvas(22, 24);
+  const cx = 11, base = 19;
+  shadow(ctx, cx, base, 6, 3);
+  // Pieds tournés en chêne.
+  px(ctx, cx - 4, base - 7, OAK_DARK, 2, 7);
+  px(ctx, cx + 2, base - 7, OAK_DARK, 2, 7);
+  px(ctx, cx - 1, base - 6, OAK_MID, 2, 7);
+  px(ctx, cx - 3, base - 3, OAK_MID, 6, 1);
+  // Assise rembourrée.
+  const cols = ['#a8363a', '#2e756e', '#c9882c', '#3c629c'];
+  const col = cols[variant % cols.length];
+  ellipse(ctx, cx, base - 8, 6, 3, OAK_DARK);
+  ellipse(ctx, cx, base - 9, 5, 3, col);
+  ellipse(ctx, cx - 1, base - 10, 3, 1, tone(col, 0.28));
+  outline(c, OUTLINE);
+  return { img: c, ax: cx, ay: base };
+}
+
+/**
+ * Grande table longue (2×1) :
+ * 0 banquet / taverne en chêne avec bougies & plats,
+ * 1 vitrine d'exposition / table de lecture (bibliothèque),
+ * 2 table de cuisine nappée de bleu avec vaisselle.
+ */
+export function longtable(variant: number): Sprite {
+  const ox = 18, oy = 32;
+  const [c, ctx] = canvas(64, oy + 26);
+  const P = proj(ox, oy);
+  // Pieds.
+  for (const [x, y] of [[0.14, 0.14], [1.82, 0.14], [0.14, 0.82], [1.82, 0.82]] as const)
+    cube(ctx, P, x, y, x + 0.1, y + 0.1, 0, 12, OAK_DARK);
+  if (variant === 1) {
+    // Table d'exposition / vitrine du scriptorium.
+    cube(ctx, P, 0.06, 0.08, 1.94, 0.92, 9, 14, '#7d4f2b', '#b88854');
+    // Vitrine en verre avec reliques / grimoires colorés !
+    fillPoly(ctx, [P(0.16, 0.18, 14), P(1.84, 0.18, 14), P(1.84, 0.82, 14), P(0.16, 0.82, 14)], '#355c8a');
+    px(ctx, ...P(0.45, 0.5, 16), GOLD_HI, 4, 3);
+    px(ctx, ...P(1.0, 0.5, 16), '#7be3f7', 5, 3);
+    px(ctx, ...P(1.55, 0.5, 16), '#e85a68', 4, 3);
+    // Reflet vitré.
+    line(ctx, ...P(0.24, 0.26, 15), ...P(0.65, 0.26, 15), '#d4f2ff');
+    line(ctx, ...P(1.2, 0.72, 15), ...P(1.65, 0.72, 15), '#d4f2ff');
+  } else if (variant === 2) {
+    // Table de cuisine nappée de bleu avec assiettes et théière.
+    cube(ctx, P, 0.06, 0.08, 1.94, 0.92, 10, 14, '#3e73b8', '#5c95db');
+    line(ctx, ...P(0.06, 0.92, 10), ...P(1.94, 0.92, 10), '#d9ecff');
+    for (const t of [0.42, 1.0, 1.56]) {
+      const [px0, py0] = P(t, 0.5, 14);
+      ellipse(ctx, px0, py0, 4, 2, '#f5efe0');
+    }
+    const [tx, ty] = P(1.0, 0.35, 16);
+    px(ctx, tx - 2, ty - 3, '#c45b33', 4, 4);
+    px(ctx, tx - 1, ty - 4, GOLD_HI, 2, 1);
+  } else {
+    // Table de banquet / conseil en chêne avec chemin de table cramoisi et chandelles.
+    cube(ctx, P, 0.06, 0.08, 1.94, 0.92, 11, 14, '#80522e', '#ad7c4b');
+    fillPoly(ctx, [P(0.12, 0.34, 14), P(1.88, 0.34, 14), P(1.88, 0.66, 14), P(0.12, 0.66, 14)], '#9c3438');
+    line(ctx, ...P(0.12, 0.34, 14), ...P(1.88, 0.34, 14), GOLD);
+    line(ctx, ...P(0.12, 0.66, 14), ...P(1.88, 0.66, 14), GOLD);
+    // Chopes et chandelle.
+    const [cx, cy] = P(1.0, 0.5, 15);
+    px(ctx, cx, cy - 4, '#faf0d7', 2, 4);
+    px(ctx, cx, cy - 6, '#ffe066', 2, 2);
+    const [mx, my] = P(0.42, 0.5, 15);
+    px(ctx, mx - 1, my - 3, '#b88346', 3, 4);
+    px(ctx, mx - 1, my - 4, '#fff7e0', 3, 1);
+  }
+  outline(c, OUTLINE);
+  return { img: c, ax: ox, ay: oy };
+}
+
+/** Comptoir modulaire 1×1 (s'assemble en longs bars en L pour taverne, accueil ou boulangerie). */
+export function barcounter(variant: number): Sprite {
+  const ox = 17, oy = 26;
+  const [c, ctx] = canvas(34, oy + 20);
+  const P = proj(ox, oy);
+  const wood = variant % 3 === 1 ? '#6e4526' : '#855530';
+  cube(ctx, P, 0.02, 0.02, 0.98, 0.98, 0, 14, wood, '#b88754');
+  // Moulure & barre repose-pied en laiton.
+  line(ctx, ...P(0.06, 0.98, 12), ...P(0.94, 0.98, 12), tone(wood, 0.2));
+  line(ctx, ...P(0.06, 0.98, 3), ...P(0.94, 0.98, 3), GOLD);
+  line(ctx, ...P(0.98, 0.06, 3), ...P(0.98, 0.94, 3), '#b38632');
+  // Petit accessoire selon la variante : chope, registre ouvert, lanterne ou pain doré.
+  if (variant % 4 === 1) {
+    // Registre ouvert / parchemin.
+    fillPoly(ctx, [P(0.24, 0.28, 14), P(0.76, 0.28, 14), P(0.76, 0.72, 14), P(0.24, 0.72, 14)], '#f7edd2');
+    line(ctx, ...P(0.5, 0.28, 14), ...P(0.5, 0.72, 14), '#8a7254');
+  } else if (variant % 4 === 2) {
+    // Petite lanterne de comptoir.
+    const [lx, ly] = P(0.5, 0.5, 15);
+    px(ctx, lx - 2, ly - 5, IRON, 4, 6);
+    px(ctx, lx - 1, ly - 4, '#ffd966', 2, 4);
+    px(ctx, lx, ly - 3, '#fff9d6', 1, 2);
+  } else if (variant % 4 === 3) {
+    // Miches de pain / pâtisseries dorées (boulangerie / taverne).
+    const [bx, by] = P(0.48, 0.5, 15);
+    ellipse(ctx, bx, by - 1, 5, 3, '#c98038');
+    ellipse(ctx, bx - 1, by - 2, 3, 2, '#e3a554');
   }
   outline(c, OUTLINE);
   return { img: c, ax: ox, ay: oy };
