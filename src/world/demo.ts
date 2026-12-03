@@ -1,5 +1,6 @@
 import type { ChatSessionSummaryUio } from '@breign/client';
 import type { AgentInfo, Villager } from './entities';
+import type { AgentAtWorkUio, ArtifactLibraryItemUio, AutomationSummaryUio, InboxItemUio, ProjectSummaryUio } from '@breign/client';
 import type { OrgResources } from './resources';
 
 /**
@@ -67,7 +68,60 @@ export const DEMO_RESOURCES: OrgResources = {
     { kind: 'kb', id: 'demo-kb-potager', name: 'Almanach du potager', createdAt: '2026-09-12T09:00:00Z', agents: ['demo-bastien', 'demo-ines'] },
     { kind: 'kb', id: 'demo-kb-archives', name: 'Archives du village', createdAt: '2026-06-20T09:00:00Z', agents: ['demo-octave', 'demo-tao', 'demo-lou'] },
   ],
+  automations: [
+    demoAuto('demo-auto-pain', 'Fournée du matin', 'demo-mira', 'Mira', 'active', { freq: 'daily', time: '06:00' }, 'success'),
+    demoAuto('demo-auto-tournee', 'Tournée du courrier', 'demo-tao', 'Tao', 'active', { freq: 'weekly', time: '09:30', days: [1, 3, 5] }, 'success'),
+    demoAuto('demo-auto-arrosage', 'Arrosage du potager', 'demo-bastien', 'Bastien', 'paused', { freq: 'daily', time: '19:00' }, 'error'),
+    demoAuto('demo-auto-inventaire', 'Inventaire du marché', 'demo-ines', 'Inès', 'active', { cron: '0 18 * * 6' }, undefined),
+  ],
+  stocks: [
+    {
+      kind: 'stock', id: 'demo-proj-fete', name: 'Fête du village', agents: ['demo-octave', 'demo-ines'],
+      items: [demoFile('Affiche.png', 'image/png', 'demo-octave', 'FETE-3'), demoFile('Budget.xlsx', 'application/vnd.ms-excel', 'demo-ines', 'FETE-5'), demoFile('Programme.md', 'text/markdown', 'demo-octave', 'FETE-1')],
+    },
+    { kind: 'stock', id: 'demo-proj-pont', name: 'Réfection du pont', agents: ['demo-bastien'], items: [demoFile('Devis.pdf', 'application/pdf', 'demo-bastien', 'PONT-2')] },
+  ],
+  projects: [
+    demoProject('demo-proj-fete', 'FETE', 'Fête du village', 'Organiser la fête de la Saint-Jean (démo).', { backlog: 3, todo: 2, doing: 2, review: 1, done: 5 }, ['demo-octave', 'demo-ines', 'demo-mira'], [
+      { agentId: 'demo-octave', ticket: { id: 't1', key: 'FETE-3', title: 'Dessiner l’affiche', status: 'doing' }, state: 'working' },
+      { agentId: 'demo-ines', ticket: { id: 't2', key: 'FETE-5', title: 'Chiffrer le buffet', status: 'review' }, state: 'waiting' },
+    ]),
+    demoProject('demo-proj-pont', 'PONT', 'Réfection du pont', 'Remplacer les planches du pont de l’étang (démo).', { backlog: 1, todo: 1, doing: 0, review: 0, done: 2 }, ['demo-bastien', 'demo-lou'], []),
+  ],
 };
+
+function demoAuto(id: string, name: string, agentId: string, agentName: string, status: string, schedule: object, last?: string): OrgResources['automations'][number] {
+  const now = Date.now();
+  const raw = {
+    id, name, message: `${name} (démo)`, agentId, agentName, mode: 'recurring', status, trigger: 'schedule', schedule, timezone: 'Europe/Paris',
+    nextRunAt: status === 'active' ? new Date(now + 36e5 * 7) : null, callbackUrl: null,
+    lastRun: last ? { id: `${id}-run`, status: last, triggeredAt: new Date(now - 36e5 * 5), finishedAt: new Date(now - 36e5 * 5 + 42e3) } : null, days: [],
+  } as unknown as AutomationSummaryUio;
+  return { kind: 'automation', id, name, agents: [agentId], raw };
+}
+
+function demoFile(name: string, mimeType: string, agentId: string, key: string): ArtifactLibraryItemUio {
+  return {
+    id: `demo-file-${name}`, ticketId: key, name, mimeType, size: 20000 + name.length * 3000, source: 'upload', status: 'ready', addedBy: { type: 'agent', id: agentId },
+    createdAt: new Date(Date.now() - 864e5 * name.length).toISOString(), projectId: '', ticket: { id: key, key, title: '', status: 'doing' }, project: { id: '', key: '', name: '', color: null, personal: false },
+  } as unknown as ArtifactLibraryItemUio;
+}
+
+function demoProject(id: string, key: string, name: string, description: string, c: Record<string, number>, agents: string[], working: unknown[]): OrgResources['projects'][number] {
+  const open = c.backlog + c.todo + c.doing + c.review;
+  const raw = {
+    id, key, name, description, personal: false, archivedAt: null, color: null, counts: { ...c, open, blocked: 0 },
+    members: agents.map((a) => ({ type: 'agent', id: a, role: 'member' })), attention: { questions: 1, proposals: 0, reviews: 1, goAheads: 0, approvals: 0 },
+    updatedAt: new Date().toISOString(),
+  } as unknown as ProjectSummaryUio;
+  return { kind: 'project', id, name, agents, working: working as AgentAtWorkUio[], raw };
+}
+
+/** Courrier fictif de la boîte aux lettres. */
+export const DEMO_INBOX = [
+  { id: 'demo-in-1', kind: 'question', status: 'open', requestedBy: { type: 'agent', id: 'demo-octave' }, project: { id: 'demo-proj-fete', key: 'FETE', name: 'Fête du village' }, ticket: { id: 't1', key: 'FETE-3', title: 'Dessiner l’affiche' }, summary: 'Préférez-vous une affiche bleue ou rouge ? (démo)', createdAt: new Date(Date.now() - 36e5).toISOString() },
+  { id: 'demo-in-2', kind: 'review', status: 'open', requestedBy: { type: 'agent', id: 'demo-ines' }, project: { id: 'demo-proj-fete', key: 'FETE', name: 'Fête du village' }, ticket: { id: 't2', key: 'FETE-5', title: 'Chiffrer le buffet' }, summary: 'Le devis du buffet est prêt à relire (démo).', createdAt: new Date(Date.now() - 36e5 * 20).toISOString() },
+] as unknown as InboxItemUio[];
 
 export const DEMO_FILES: Record<string, Array<{ name: string; ext: string; size: number; status: string }>> = {
   'demo-kb-recettes': [

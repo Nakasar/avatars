@@ -171,6 +171,14 @@ export function objectSprite(o: WorldObject, map: TileMap): Sprite {
     case 'house': s = house(o.variant, o.door ?? 'y'); break;
     case 'forge': s = house(o.variant, o.door ?? 'x', 'forge'); break;
     case 'library': s = house(o.variant, o.door ?? 'y', 'library'); break;
+    case 'townhall': s = house(o.variant, o.door ?? 'x', 'townhall'); break;
+    case 'warehouse': s = house(o.variant, o.door ?? 'x', 'warehouse'); break;
+    case 'workspace': s = house(o.variant, o.door ?? 'y', 'workspace'); break;
+    case 'home': s = house(o.variant, o.door ?? 'y', 'home'); break;
+    case 'mailbox': s = mailbox(o.variant); break;
+    case 'board': s = board(o.variant); break;
+    case 'crates': s = crates(o.variant); break;
+    case 'kanban': s = kanban(o.variant); break;
     case 'workbench': s = workbench(o.variant); break;
     case 'lectern': s = lectern(o.variant); break;
     case 'well': s = well(); break;
@@ -273,14 +281,23 @@ function proj(ox: number, oy: number) {
 const WALLS = ['#eadcbc', '#c49567', '#e3d2ad', '#b4875b', '#efe3c8', '#c9a073', '#e6d6b2', '#a97d52'];
 const ROOFS = ['#b8473a', '#3f6fa8', '#5b8c3a', '#8a4f8f', '#c77a2e', '#4f7a7a', '#a8473f', '#556fb0'];
 
-function house(variant: number, door: 'x' | 'y', style: 'house' | 'forge' | 'library' = 'house'): Sprite {
+type Style = 'house' | 'home' | 'forge' | 'library' | 'townhall' | 'warehouse' | 'workspace';
+const STYLE_COLORS: Partial<Record<Style, [string, string]>> = {
+  forge: ['#9a9184', '#4d4844'],
+  library: ['#e9e0c8', '#3f5f8a'],
+  townhall: ['#efe6d0', '#8a3f3f'],
+  warehouse: ['#a8743f', '#6b5a4a'],
+  workspace: ['#e7e2d8', '#d28a2e'],
+  home: ['#f6efe0', '#2f8f83'],
+};
+
+function house(variant: number, door: 'x' | 'y', style: Style = 'house'): Sprite {
   const Hh = 26, Rr = 22;
   const ox = 56, oy = Hh + Rr + 14;
   const make = (night: boolean) => {
     const [c, ctx] = canvas(112, oy + 52);
     const P = proj(ox, oy);
-    const wall = style === 'forge' ? '#9a9184' : style === 'library' ? '#e9e0c8' : WALLS[variant % WALLS.length];
-    const roof = style === 'forge' ? '#4d4844' : style === 'library' ? '#3f5f8a' : ROOFS[variant % ROOFS.length];
+    const [wall, roof] = STYLE_COLORS[style] ?? [WALLS[variant % WALLS.length], ROOFS[variant % ROOFS.length]];
     const timber = style === 'house' && variant % 2 === 0;
     const wallR = shade(wall, -0.2);
     // Ombre portée.
@@ -312,7 +329,7 @@ function house(variant: number, door: 'x' | 'y', style: 'house' | 'forge' | 'lib
           line(ctx, ...P(3, t, z), ...P(3, t, Math.min(Hh, z + 5)), shade(wallR, -0.14));
         }
       }
-    } else if (style === 'library') {
+    } else if (style === 'library' || style === 'townhall' || style === 'workspace') {
       // Pilastres et corniche.
       for (const t of [0.1, 2.9]) {
         fillPoly(ctx, [P(t - 0.1, 3, 4), P(t + 0.1, 3, 4), P(t + 0.1, 3, Hh), P(t - 0.1, 3, Hh)], shade(wall, 0.08));
@@ -356,8 +373,17 @@ function house(variant: number, door: 'x' | 'y', style: 'house' | 'forge' | 'lib
       win('y', 0.6, 1.2);
       win('y', 1.8, 2.4);
     }
+    if (style === 'home') {
+      // Jardinières sous les fenêtres.
+      for (const [face, a] of [['y', 0.3], ['y', 2.2], ['x', 0.6], ['x', 1.8]] as const) {
+        if ((door === 'y' && face === 'y' && a > 1) || (door === 'x' && face === 'x' && a > 1)) continue;
+        const Q = (t: number, z: number) => (face === 'y' ? P(t, 3, z) : P(3, t, z));
+        fillPoly(ctx, [Q(a - 0.05, 5), Q(a + 0.55, 5), Q(a + 0.55, 8), Q(a - 0.05, 8)], '#8a5a36');
+        for (let k = 0; k < 4; k++) px(ctx, ...Q(a + 0.05 + k * 0.14, 9), ['#e05a7a', '#f2d35a', '#e05a7a', '#9a6ad0'][k], 2, 2);
+      }
+    }
     if (style !== 'house') {
-      // Enseigne suspendue près de la porte : une enclume, ou un livre ouvert.
+      // Enseigne suspendue près de la porte : une enclume, un livre ouvert, une horloge…
       const Q = (t: number, z: number) => (door === 'y' ? P(t, 3, z) : P(3, t, z));
       const [ex, ey] = Q(2.35, 21);
       line(ctx, ...Q(2.0, 22), ...Q(2.7, 22), '#3a2a1c');
@@ -370,6 +396,28 @@ function house(variant: number, door: 'x' | 'y', style: 'house' | 'forge' | 'lib
         px(ctx, ex - 2, ey + 6, '#3b3b44', 4, 2);
         px(ctx, ex - 4, ey + 8, '#3b3b44', 8, 2);
         px(ctx, ex - 6, ey + 4, '#3b3b44', 1, 1);
+      } else if (style === 'townhall') {
+        disc(ctx, ex, ey + 7, 4, '#f3ead5');
+        px(ctx, ex, ey + 4, '#3a2a1c', 1, 4);
+        px(ctx, ex, ey + 7, '#3a2a1c', 3, 1);
+      } else if (style === 'warehouse') {
+        px(ctx, ex - 5, ey + 3, '#8a5a2b', 10, 8);
+        px(ctx, ex - 5, ey + 3, '#5a371f', 10, 1);
+        px(ctx, ex - 5, ey + 10, '#5a371f', 10, 1);
+        line(ctx, ex - 5, ey + 3, ex + 4, ey + 10, '#5a371f');
+      } else if (style === 'workspace') {
+        for (const [k, col] of [[-6, '#e0a530'], [-1, '#4f8fc0'], [4, '#5b9a4a']] as const) {
+          px(ctx, ex + k, ey + 3, '#f3ead5', 4, 8);
+          px(ctx, ex + k + 1, ey + 4, col, 2, 2);
+          if (k < 4) px(ctx, ex + k + 1, ey + 7, col, 2, 2);
+        }
+      } else if (style === 'home') {
+        px(ctx, ex - 3, ey + 4, '#c94c4c', 2, 2);
+        px(ctx, ex + 1, ey + 4, '#c94c4c', 2, 2);
+        px(ctx, ex - 4, ey + 5, '#c94c4c', 8, 2);
+        px(ctx, ex - 3, ey + 7, '#c94c4c', 6, 1);
+        px(ctx, ex - 2, ey + 8, '#c94c4c', 4, 1);
+        px(ctx, ex - 1, ey + 9, '#c94c4c', 2, 1);
       } else {
         px(ctx, ex - 6, ey + 4, '#f3ead5', 6, 6);
         px(ctx, ex, ey + 4, '#f3ead5', 6, 6);
@@ -408,6 +456,15 @@ function house(variant: number, door: 'x' | 'y', style: 'house' | 'forge' | 'lib
     line(ctx, ...P(-e, 1.5, zr), ...P(3 + e, 1.5, zr), shade(roof, 0.25));
     line(ctx, ...P(-e, 3 + e, ze), ...P(3 + e, 3 + e, ze), shade(roof, -0.35));
     line(ctx, ...P(3 + e, 3 + e, ze), ...P(3 + e, 1.5, zr), shade(roof, -0.1));
+    if (style === 'townhall') {
+      // Drapeau sur le faîtage.
+      const [fx, fy] = P(0.6, 1.5, zr);
+      px(ctx, fx, fy - 13, '#5a371f', 1, 13);
+      // Fanion aux couleurs du village.
+      px(ctx, fx + 1, fy - 13, '#d9a441', 9, 2);
+      px(ctx, fx + 1, fy - 11, '#3f6fa8', 7, 2);
+      px(ctx, fx + 1, fy - 9, '#d9a441', 4, 1);
+    }
     outline(c, '#2b1d16');
     return c;
   };
@@ -553,8 +610,8 @@ function cube(ctx: Ctx, P: (x: number, y: number, z?: number) => Pt, x0: number,
   fillPoly(ctx, [P(x0, y0, z1), P(x1, y0, z1), P(x1, y1, z1), P(x0, y1, z1)], shade(c, 0.1));
 }
 
-// Les huit premières : les maisons ; puis la pierre de la forge et le lambris clair de la bibliothèque.
-const WALLPAPERS = ['#e8d6b0', '#c9d8c0', '#d8c4d8', '#c6d3e3', '#ead2b8', '#d6dcc0', '#e3c9b8', '#cbd0e6', '#a59d8f', '#e6dcc2'];
+// Les huit premières : les maisons ; puis forge, bibliothèque, mairie, entrepôt, espace de travail.
+const WALLPAPERS = ['#e8d6b0', '#c9d8c0', '#d8c4d8', '#c6d3e3', '#ead2b8', '#d6dcc0', '#e3c9b8', '#cbd0e6', '#a59d8f', '#e6dcc2', '#dcc9a6', '#b58a5a', '#dbe4e6'];
 const WALL_H = 46;
 
 function wall(side: 'x' | 'y', variant: number): Sprite {
@@ -748,6 +805,80 @@ function lectern(variant: number): Sprite {
   for (const t of [0.4, 0.55]) {
     line(ctx, ...P(0.22, t, 15 + t * 6), ...P(0.44, t, 15 + t * 6), '#9a8f80');
     line(ctx, ...P(0.56, t, 15 + t * 6), ...P(0.78, t, 15 + t * 6), '#9a8f80');
+  }
+  outline(c, '#2b1d16');
+  return { img: c, ax: ox, ay: oy };
+}
+
+/** Boîte aux lettres de l'utilisateur : drapeau levé (variante 1) quand du courrier l'attend. */
+function mailbox(variant: number): Sprite {
+  const [c, ctx] = canvas(24, 36);
+  const cx = 12, base = 30;
+  shadowAt(ctx, cx, base, 6, 2);
+  px(ctx, cx - 1, base - 14, '#6b4226', 2, 14);
+  px(ctx, cx - 6, base - 22, '#3f6fa8', 12, 8);
+  px(ctx, cx - 6, base - 23, '#5b86c0', 12, 1);
+  px(ctx, cx - 5, base - 19, '#2b4f80', 3, 1);
+  if (variant) {
+    px(ctx, cx + 6, base - 28, '#c94c4c', 4, 3);
+    px(ctx, cx + 6, base - 28, '#5a371f', 1, 7);
+  } else px(ctx, cx + 6, base - 18, '#c94c4c', 4, 2);
+  outline(c, '#2b1d16');
+  return { img: c, ax: cx, ay: base - TH / 2 };
+}
+
+/** Panneau d'affichage de la mairie : une automatisation, sa couleur selon son état. */
+function board(variant: number): Sprite {
+  const ox = 16, oy = 34;
+  const [c, ctx] = canvas(34, oy + 20);
+  const P = proj(ox, oy);
+  for (const t of [0.2, 0.8]) line(ctx, ...P(t, 0.5, 0), ...P(t, 0.5, 26), '#5a371f');
+  fillPoly(ctx, [P(0.1, 0.5, 10), P(0.9, 0.5, 10), P(0.9, 0.5, 28), P(0.1, 0.5, 28)], '#b07d45');
+  fillPoly(ctx, [P(0.15, 0.5, 11), P(0.85, 0.5, 11), P(0.85, 0.5, 27), P(0.15, 0.5, 27)], '#c9a46b');
+  const pin = ['#5b9a4a', '#d9a441', '#9a8f80', '#c94c4c'][variant % 4];
+  for (const [a, z] of [[0.2, 18], [0.5, 20], [0.3, 12]] as const) {
+    fillPoly(ctx, [P(a, 0.5, z), P(a + 0.28, 0.5, z), P(a + 0.28, 0.5, z + 6), P(a, 0.5, z + 6)], '#f3ead5');
+    px(ctx, ...P(a + 0.14, 0.5, z + 6), pin, 2, 1);
+  }
+  outline(c, '#2b1d16');
+  return { img: c, ax: ox, ay: oy };
+}
+
+/** Pile de caisses de l'entrepôt : plus haute avec le nombre de fichiers. */
+function crates(variant: number): Sprite {
+  const ox = 16, oy = 40;
+  const [c, ctx] = canvas(34, oy + 20);
+  const P = proj(ox, oy);
+  const n = 1 + (variant % 3);
+  const box = (x0: number, y0: number, z0: number) => {
+    cube(ctx, P, x0, y0, x0 + 0.42, y0 + 0.42, z0, z0 + 10, '#a8743f');
+    line(ctx, ...P(x0, y0 + 0.42, z0 + 1), ...P(x0 + 0.42, y0 + 0.42, z0 + 9), '#6b4428');
+    line(ctx, ...P(x0 + 0.42, y0, z0 + 1), ...P(x0 + 0.42, y0 + 0.42, z0 + 9), '#5a371f');
+  };
+  box(0.08, 0.08, 0);
+  box(0.5, 0.08, 0);
+  box(0.08, 0.5, 0);
+  box(0.5, 0.5, 0);
+  if (n > 1) box(0.3, 0.3, 10);
+  if (n > 2) box(0.3, 0.3, 20);
+  outline(c, '#2b1d16');
+  return { img: c, ax: ox, ay: oy };
+}
+
+/** Tableau de l'espace de travail : trois colonnes de post-it (à faire, en cours, fait). */
+function kanban(variant: number): Sprite {
+  const ox = 16, oy = 38;
+  const [c, ctx] = canvas(34, oy + 20);
+  const P = proj(ox, oy);
+  for (const t of [0.15, 0.85]) line(ctx, ...P(t, 0.5, 0), ...P(t, 0.5, 30), '#6f6f78');
+  fillPoly(ctx, [P(0.05, 0.5, 12), P(0.95, 0.5, 12), P(0.95, 0.5, 32), P(0.05, 0.5, 32)], '#d8d0c0');
+  fillPoly(ctx, [P(0.08, 0.5, 13), P(0.92, 0.5, 13), P(0.92, 0.5, 31), P(0.08, 0.5, 31)], '#fbf8f0');
+  const R = rng(variant * 7 + 3);
+  const cols = ['#f2d35a', '#7fb0d0', '#9ccf8a'];
+  for (let k = 0; k < 3; k++) {
+    const a = 0.12 + k * 0.27;
+    const m = 1 + Math.floor(R() * 3);
+    for (let j = 0; j < m; j++) px(ctx, ...P(a + 0.06, 0.5, 28 - j * 5), cols[k], 4, 3);
   }
   outline(c, '#2b1d16');
   return { img: c, ax: ox, ay: oy };

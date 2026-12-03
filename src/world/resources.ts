@@ -1,4 +1,18 @@
-import { AgentApi, Configuration, KnowledgeApi, ToolsApi, type AgentToolUio, type KnowledgeBaseUio } from '@breign/client';
+import {
+  AgentApi,
+  Configuration,
+  KnowledgeApi,
+  ProjectsApi,
+  ScheduledTasksApi,
+  TicketsApi,
+  ToolsApi,
+  type AgentAtWorkUio,
+  type AgentToolUio,
+  type ArtifactLibraryItemUio,
+  type AutomationSummaryUio,
+  type KnowledgeBaseUio,
+  type ProjectSummaryUio,
+} from '@breign/client';
 import { breignConfig } from '../breign/oauth';
 import type { AppSettings } from '../settings';
 
@@ -31,12 +45,47 @@ export interface KbRes {
   raw?: KnowledgeBaseUio;
 }
 
-export type Resource = ToolRes | KbRes;
+/** Automatisation (tâche planifiée ou déclenchée) d'un agent : un panneau de la mairie. */
+export interface AutomationRes {
+  kind: 'automation';
+  id: string;
+  name: string;
+  agents: string[];
+  raw: AutomationSummaryUio;
+}
+
+/** Fichiers produits dans un projet : une pile de caisses de l'entrepôt. */
+export interface StockRes {
+  kind: 'stock';
+  /** Identifiant du projet. */
+  id: string;
+  name: string;
+  agents: string[];
+  items: ArtifactLibraryItemUio[];
+}
+
+/** Projet (espace de travail Breign) : un tableau de l'espace de travail. */
+export interface ProjectRes {
+  kind: 'project';
+  id: string;
+  name: string;
+  agents: string[];
+  /** Agents en train de travailler sur un ticket du projet. */
+  working: AgentAtWorkUio[];
+  raw: ProjectSummaryUio;
+}
+
+export type Resource = ToolRes | KbRes | AutomationRes | StockRes | ProjectRes;
 
 export interface OrgResources {
   tools: ToolRes[];
   kbs: KbRes[];
+  automations: AutomationRes[];
+  stocks: StockRes[];
+  projects: ProjectRes[];
 }
+
+export const NO_RESOURCES: OrgResources = { tools: [], kbs: [], automations: [], stocks: [], projects: [] };
 
 /** Teinte de l'établi selon la nature de l'outil. */
 export function toolVariant(type: string) {
@@ -75,6 +124,55 @@ async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Prom
  * par la fiche complète de chaque agent (`GET /agents/{id}`), d'où un appel par agent.
  */
 export async function loadResources(settings: AppSettings, orgId: string, agentIds: string[], agentKbs: Map<string, string[]>): Promise<OrgResources> {
+  const [base, more] = await Promise.all([loadToolsAndKbs(settings, orgId, agentIds, agentKbs), loadWork(settings, orgId, agentIds)]);
+  return { ...base, ...more };
+}
+
+function warn<T>(what: string, fallback: T) {
+  return (e: unknown) => {
+    console.warn(`[world] ${what} indisponible(s)`, e);
+    return fallback;
+  };
+}
+
+/**
+ * Le travail de l'organisation : automatisations (mairie), fichiers produits dans les projets
+ * (entrepôt), projets et agents à l'œuvre (espace de travail).
+ */
+async function loadWork(settings: AppSettings, orgId: string, agentIds: string[]): Promise<Pick<OrgResources, 'automations' | 'stocks' | 'projects'>> {
+  const config = new Configuration(breignConfig(settings));
+  const tickets = new TicketsApi(config);
+  const [autos, artifacts, projects, atWork] = await Promise.all([
+    new ScheduledTasksApi(config).listOrganizationAutomations(orgId, undefined, undefined, undefined, undefined, 100).then((l) => l.items ?? []).catch(warn('automatisations', [] as AutomationSummaryUio[])),
+    tickets.listOrganizationArtifacts(orgId, undefined, undefined, 1, 100).catch(warn('artefacts', [] as ArtifactLibraryItemUio[])),
+    new ProjectsApi(config).listProjects(orgId).catch(warn('projets', [] as ProjectSummaryUio[])),
+    tickets.getAgentsAtWork(orgId, 50).catch(warn('agents au travail', [] as AgentAtWorkUio[])),
+  ]);
+  const known = (ids: Iterable<string | null | undefined>) => [...new Set([...ids].filter((a): a is string => Boolean(a) && agentIds.includes(a!)))];
+  const stocks = new Map<string, StockRes>();
+  for (const a of artifacts) {
+    const pid = a.project?.id ?? a.projectId;
+    const st = stocks.get(pid) ?? stocks.set(pid, { kind: 'stock', id: pid, name: a.project?.name || 'Projet', agents: [], items: [] }).get(pid)!;
+    st.items.push(a);
+    if (String(a.addedBy?.type) === 'agent' && a.addedBy.id && !st.agents.includes(a.addedBy.id)) st.agents.push(a.addedBy.id);
+  }
+  return {
+    automations: autos
+      .map((a) => ({ kind: 'automation' as const, id: a.id, name: a.name || a.message.slice(0, 40) || 'Automatisation', agents: known([a.agentId]), raw: a }))
+      .sort((a, b) => Number(b.raw.status === 'active') - Number(a.raw.status === 'active') || a.name.localeCompare(b.name, 'fr')),
+    stocks: [...stocks.values()].map((s) => ({ ...s, agents: known(s.agents) })).sort((a, b) => b.items.length - a.items.length),
+    projects: projects
+      .filter((p) => !p.archivedAt)
+      .map((p) => {
+        const working = atWork.filter((w) => w.project?.id === p.id);
+        const members = (p.members ?? []).filter((m) => String(m.type) === 'agent').map((m) => m.id);
+        return { kind: 'project' as const, id: p.id, name: p.personal ? `${p.name} (perso)` : p.name, agents: known([...working.map((w) => w.agentId), ...members]), working, raw: p };
+      })
+      .sort((a, b) => b.working.length - a.working.length || (b.raw.counts?.open ?? 0) - (a.raw.counts?.open ?? 0)),
+  };
+}
+
+async function loadToolsAndKbs(settings: AppSettings, orgId: string, agentIds: string[], agentKbs: Map<string, string[]>): Promise<Pick<OrgResources, 'tools' | 'kbs'>> {
   const config = new Configuration(breignConfig(settings));
   const [tools, kbs, details] = await Promise.all([
     new ToolsApi(config).searchTools(orgId, undefined, undefined, 100).catch((e) => {

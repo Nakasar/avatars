@@ -52,10 +52,25 @@ export type ObjectKind =
   | 'hearth'
   | 'counter'
   // Ressources de l'organisation : bâtiments et postes
-  | 'forge'
-  | 'library'
+  | HallKind
+  | 'home'
+  | 'mailbox'
   | 'workbench'
-  | 'lectern';
+  | 'lectern'
+  | 'board'
+  | 'crates'
+  | 'kanban';
+
+/** Bâtiments des ressources de l'organisation. */
+export type HallKind = 'forge' | 'library' | 'townhall' | 'warehouse' | 'workspace';
+
+export const HALLS: Record<HallKind, { name: string; at: string; station: ObjectKind; unit: [string, string]; verb: string; tone: number; floor: Ground }> = {
+  forge: { name: 'la forge', at: 'à la forge', station: 'workbench', unit: ['outil', 'outils'], verb: 'utilise', tone: 8, floor: Ground.Plaza },
+  library: { name: 'la bibliothèque', at: 'à la bibliothèque', station: 'lectern', unit: ['base de connaissance', 'bases de connaissance'], verb: 'consulte', tone: 9, floor: Ground.Floor },
+  townhall: { name: 'la mairie', at: 'à la mairie', station: 'board', unit: ['automatisation', 'automatisations'], verb: 'règle l’automatisation', tone: 10, floor: Ground.Floor },
+  warehouse: { name: 'l’entrepôt', at: 'à l’entrepôt', station: 'crates', unit: ['rayon', 'rayons'], verb: 'range ses fichiers de', tone: 11, floor: Ground.Plaza },
+  workspace: { name: 'l’espace de travail', at: 'à l’espace de travail', station: 'kanban', unit: ['projet', 'projets'], verb: 'travaille sur', tone: 12, floor: Ground.Floor },
+};
 
 export interface WorldObject {
   kind: ObjectKind;
@@ -76,7 +91,7 @@ export interface WorldObject {
 }
 
 export interface House extends WorldObject {
-  kind: 'house' | 'forge' | 'library';
+  kind: 'house' | 'home' | HallKind;
   /** Tuile devant la porte, où l'on entre et sort. */
   doorTile: [number, number];
 }
@@ -187,12 +202,14 @@ export class TileMap {
 
 export class VillageMap extends TileMap {
   readonly houses: House[] = [];
-  /** Bâtiments des ressources de l'organisation : la forge (outils), la bibliothèque (savoirs). */
+  /** Bâtiments des ressources de l'organisation : forge, bibliothèque, mairie, entrepôt, espace de travail. */
   readonly halls: House[] = [];
+  /** La maison de l'utilisateur, où il apparaît, et sa boîte aux lettres (sa boîte de réception). */
+  home!: House;
+  mailbox!: WorldObject;
 
   constructor(seed = 7) {
     super(60, 60, Ground.Grass);
-    this.spawn = [30.5, 34.5];
     this.build(seed);
   }
 
@@ -262,6 +279,18 @@ export class VillageMap extends TileMap {
     this.addHouse(31, 13, 'y', [32, 16], 1, 'library');
     this.setG(32, 16, Ground.Path);
     this.setG(31, 16, Ground.Path);
+    // La mairie, entre la forge et la place ; l'espace de travail, à l'est de la place.
+    this.addHouse(25, 19, 'x', [28, 20], 2, 'townhall');
+    this.setG(28, 20, Ground.Path);
+    this.addHouse(36, 31, 'x', [39, 32], 3, 'workspace');
+    for (let y = 32; y >= 31; y--) this.setG(39, y, Ground.Path);
+    // Au sud : l'entrepôt, et en face la maison de l'utilisateur avec sa boîte aux lettres.
+    this.addHouse(25, 38, 'x', [28, 39], 4, 'warehouse');
+    this.setG(28, 39, Ground.Path);
+    this.addHouse(32, 38, 'y', [33, 41], 5, 'home');
+    for (let x = 33; x >= 31; x--) this.setG(x, 41, Ground.Path);
+    this.mailbox = this.put({ kind: 'mailbox', x: 34, y: 41, w: 1, h: 1, blocking: true, variant: 0 });
+    this.spawn = [33.5, 41.5];
 
     // Puits au centre de la place, étals du marché aux coins.
     this.put({ kind: 'well', x: 29, y: 29, w: 2, h: 2, blocking: true, variant: 0 });
@@ -343,7 +372,9 @@ export class VillageMap extends TileMap {
   private addHouse(x: number, y: number, door: 'x' | 'y', doorTile: [number, number], variant: number, kind: House['kind'] = 'house') {
     const h = this.put({ kind, x, y, w: 3, h: 3, blocking: true, variant, door }) as House;
     h.doorTile = doorTile;
-    (kind === 'house' ? this.houses : this.halls).push(h);
+    if (kind === 'house') this.houses.push(h);
+    else if (kind === 'home') this.home = h;
+    else this.halls.push(h);
     // Garde dégagée la case devant la porte.
     this.occupied.add(this.idx(...doorTile));
   }
@@ -409,8 +440,10 @@ export interface Station {
 }
 
 /**
- * Grande salle d'une ressource de l'organisation : la forge (un établi par outil) ou la
- * bibliothèque (un pupitre par base de connaissance). Elle s'agrandit avec leur nombre.
+ * Grande salle d'une ressource de l'organisation, un poste par ressource : la forge (un établi
+ * par outil), la bibliothèque (un pupitre par base), la mairie (un panneau par automatisation),
+ * l'entrepôt (une pile de caisses par projet) et l'espace de travail (un tableau par projet).
+ * Elle s'agrandit avec leur nombre.
  */
 export class HallMap extends Room {
   static readonly COLS = 5;
@@ -418,10 +451,25 @@ export class HallMap extends Room {
 
   constructor(house: House, items: Array<{ id: string; name: string; variant?: number }>) {
     const rows = Math.max(1, Math.ceil(items.length / HallMap.COLS));
-    const forge = house.kind === 'forge';
-    super(house, 11, Math.max(7, 2 * rows + 3), forge ? Ground.Plaza : Ground.Floor, forge ? [] : [3, 7]);
-    // Fond de salle : le foyer et ses râteliers, ou des rayonnages.
-    if (forge) {
+    const kind = house.kind as HallKind;
+    const forge = kind === 'forge';
+    super(house, 11, Math.max(7, 2 * rows + 3), HALLS[kind].floor, forge || kind === 'warehouse' ? [] : [3, 7]);
+    // Fond de salle : le foyer et ses râteliers, des rayonnages, un comptoir…
+    if (kind === 'townhall') {
+      this.put({ kind: 'shelf', x: 0, y: 0, w: 2, h: 1, blocking: true, variant: 31 });
+      this.put({ kind: 'counter', x: 4, y: 0, w: 2, h: 1, blocking: true, variant: 0 });
+      this.put({ kind: 'plant', x: 7, y: 0, w: 1, h: 1, blocking: true, variant: 1 });
+      this.put({ kind: 'shelf', x: 9, y: 0, w: 2, h: 1, blocking: true, variant: 32 });
+      for (let y = 1; y < this.h - 1; y++) this.setG(5, y, Ground.Rug);
+    } else if (kind === 'warehouse') {
+      for (const x of [0, 3, 6, 9]) this.put({ kind: 'crates', x, y: 0, w: 1, h: 1, blocking: true, variant: 40 + x });
+      this.put({ kind: 'counter', x: 4, y: 0, w: 2, h: 1, blocking: true, variant: 0 });
+    } else if (kind === 'workspace') {
+      this.put({ kind: 'counter', x: 0, y: 0, w: 2, h: 1, blocking: true, variant: 0 });
+      this.put({ kind: 'shelf', x: 4, y: 0, w: 2, h: 1, blocking: true, variant: 50 });
+      this.put({ kind: 'plant', x: 7, y: 0, w: 1, h: 1, blocking: true, variant: 0 });
+      this.put({ kind: 'plant', x: 10, y: 0, w: 1, h: 1, blocking: true, variant: 1 });
+    } else if (forge) {
       this.put({ kind: 'counter', x: 0, y: 0, w: 2, h: 1, blocking: true, variant: 0 });
       this.put({ kind: 'hearth', x: 4, y: 0, w: 2, h: 1, blocking: true, variant: 1 });
       this.put({ kind: 'hearth', x: 6, y: 0, w: 2, h: 1, blocking: true, variant: 2 });
@@ -434,10 +482,14 @@ export class HallMap extends Room {
     this.put({ kind: 'plant', x: this.w - 1, y: this.h - 1, w: 1, h: 1, blocking: true, variant: 0 });
     items.forEach((it, i) => {
       const x = 1 + (i % HallMap.COLS) * 2, y = 2 + Math.floor(i / HallMap.COLS) * 2;
-      const obj = this.put({ kind: forge ? 'workbench' : 'lectern', x, y, w: 1, h: 1, blocking: true, variant: it.variant ?? 0, ref: it.id, label: it.name });
+      const obj = this.put({ kind: HALLS[kind].station, x, y, w: 1, h: 1, blocking: true, variant: it.variant ?? 0, ref: it.id, label: it.name });
       this.stations.push({ ref: it.id, obj, spot: { x, y: y + 1, face: [x + 0.5, y + 0.5] } });
     });
     this.spot('leave', { x: this.exit[0], y: this.exit[1] });
+  }
+
+  get kind() {
+    return this.house.kind as HallKind;
   }
 
   station(ref: string) {

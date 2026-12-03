@@ -1,13 +1,13 @@
-import { Configuration, ConversationsApi, OrganizationsApi } from '@breign/client';
+import { Configuration, ConversationsApi, InboxApi, OrganizationsApi } from '@breign/client';
 import { BreignService, describeError } from '../breign/BreignService';
 import { breignConfig, CALLBACK_PATH, clearSession, isSignedIn, revokeLogin, sessionClientId, startLogin } from '../breign/oauth';
 import { loadSettings, saveSettings, type AppSettings } from '../settings';
 import { Chat } from './chat';
 import { DEMO_AGENTS, DEMO_RESOURCES } from './demo';
 import { Villager, Walker, type AgentInfo } from './entities';
-import { HallMap, InteriorMap, Room, VillageMap, type Station, type TileMap } from './map';
+import { HALLS, HallMap, InteriorMap, Room, VillageMap, type HallKind, type Station, type TileMap } from './map';
 import { Renderer } from './render';
-import { loadResources, toolVariant, type OrgResources, type Resource } from './resources';
+import { loadResources, NO_RESOURCES, toolVariant, type OrgResources, type Resource } from './resources';
 import { ResourcePanel } from './respanel';
 import { charSheet, lookFromId } from './sprites';
 
@@ -23,15 +23,19 @@ let settings: AppSettings = loadSettings();
 const village = new VillageMap();
 /** Un intérieur par maison, sur sa propre carte. */
 const interiors = village.houses.map((h) => new InteriorMap(h));
-/** La forge et la bibliothèque : vides jusqu'au chargement des ressources de l'organisation. */
+/** La maison de l'utilisateur : il y apparaît, devant sa porte et sa boîte aux lettres. */
+const home = new InteriorMap(village.home);
+/** Bâtiments des ressources : vides jusqu'au chargement des ressources de l'organisation. */
 let halls = village.halls.map((h) => new HallMap(h, []));
-let resources: OrgResources = { tools: [], kbs: [] };
-const rooms = (): Room[] => [...interiors, ...halls];
+let resources: OrgResources = NO_RESOURCES;
+const rooms = (): Room[] => [...interiors, home, ...halls];
+/** Éléments de la boîte de réception à traiter (drapeau de la boîte aux lettres). */
+let inboxTodo = 0;
 const canvas = $<HTMLCanvasElement>('game');
 const renderer = new Renderer(canvas, village);
 const player = new Walker(lookFromId(`player:${settings.account?.userId ?? 'moi'}`), ...village.spawn, village);
 player.speed = 3.4;
-player.facing = 'up';
+player.facing = 'down';
 let villagers: Villager[] = [];
 let chat: Chat | undefined;
 let playing = false;
@@ -43,9 +47,12 @@ let walkingTo: Villager | undefined;
 let walkingToDoor: Room | 'exit' | undefined;
 /** Poste de ressource vers lequel on marche pour le consulter (clic). */
 let walkingToStation: Station | undefined;
+/** On marche vers la boîte aux lettres pour l'ouvrir (clic). */
+let walkingToMailbox = false;
 /** Poste à portée, et poste survolé. */
 let station: Station | undefined;
 let hoverStation: Station | undefined;
+let hoverMailbox = false;
 let panel: ResourcePanel | undefined;
 let orgId: string | undefined;
 
@@ -164,6 +171,9 @@ function start(agents: AgentInfo[], name: string, s: AppSettings | null) {
   chat.onRead = () => void refreshOverview();
   panel = new ResourcePanel(s, () => villagers);
   panel.onAgent = (v) => summonAndTalk(v);
+  panel.orgId = orgId;
+  panel.onInboxCount = (n) => setInbox(n);
+  if (!s) setInbox(2);
   if (!s) applyResources(DEMO_RESOURCES);
   else if (orgId) {
     const kbs = new Map(agents.map((a) => [a.id, a.kbIds ?? []]));
@@ -179,7 +189,11 @@ function start(agents: AgentInfo[], name: string, s: AppSettings | null) {
   canvas.focus();
   if (s && orgId) {
     void refreshOverview();
-    setInterval(() => void refreshOverview(), 30_000);
+    void refreshInbox();
+    setInterval(() => {
+      void refreshOverview();
+      void refreshInbox();
+    }, 30_000);
   }
   if (!sessionStorage.getItem('breign-world:help')) {
     sessionStorage.setItem('breign-world:help', '1');
@@ -225,40 +239,84 @@ function summonAndTalk(v: Villager) {
   else toast(`${v.agent.name} ne trouve pas de chemin jusqu’à vous : la discussion reste ouverte.`);
 }
 
-// ---------------------------------------------------------------- Forge et bibliothèque
-/** Un poste par outil dans la forge, un pupitre par base de connaissance dans la bibliothèque. */
+// ---------------------------------------------------------------- Boîte aux lettres
+function setInbox(n: number) {
+  inboxTodo = n;
+  village.mailbox.variant = n ? 1 : 0;
+}
+
+async function refreshInbox() {
+  if (!orgId || !isSignedIn(settings)) return;
+  try {
+    const c = await new InboxApi(new Configuration(breignConfig(settings))).getInboxCount(orgId);
+    setInbox(c.todo ?? 0);
+  } catch (e) {
+    console.warn('[world] boîte de réception indisponible', e);
+  }
+}
+
+function mailboxAt(cx: number, cy: number) {
+  if (player.where !== village) return false;
+  const o = village.mailbox, s = renderer.scale;
+  const [x, y] = renderer.worldToScreen(o.x + 0.5, o.y + 0.5);
+  return cx > x - 9 * s && cx < x + 9 * s && cy > y - 26 * s && cy < y + 4 * s;
+}
+
+function nearMailbox() {
+  const o = village.mailbox;
+  return player.where === village && Math.hypot(o.x + 0.5 - player.x, o.y + 0.5 - player.y) < 1.5;
+}
+
+function openInbox() {
+  walkingToMailbox = false;
+  player.path = [];
+  player.faceTowards(village.mailbox.x + 0.5, village.mailbox.y + 0.5);
+  panel?.showInbox();
+}
+
+// ---------------------------------------------------------------- Bâtiments des ressources
+/** Ressources de chaque bâtiment : une ressource, un poste. */
+function itemsOf(kind: HallKind): Resource[] {
+  const r = resources;
+  return kind === 'forge' ? r.tools : kind === 'library' ? r.kbs : kind === 'townhall' ? r.automations : kind === 'warehouse' ? r.stocks : r.projects;
+}
+
+function variantOf(x: Resource, i: number) {
+  switch (x.kind) {
+    case 'tool': return toolVariant(x.type);
+    case 'automation': return x.raw.status !== 'active' ? 2 : String(x.raw.lastRun?.status) === 'error' ? 3 : 0;
+    case 'stock': return x.items.length < 3 ? 0 : x.items.length < 8 ? 1 : 2;
+    default: return i;
+  }
+}
+
+/** Un établi par outil, un pupitre par base, un panneau par automatisation, etc. */
 function applyResources(res: OrgResources) {
   resources = res;
   const old = halls;
-  halls = village.halls.map((h) =>
-    h.kind === 'forge'
-      ? new HallMap(h, res.tools.map((t) => ({ id: t.id, name: t.name, variant: toolVariant(t.type) })))
-      : new HallMap(h, res.kbs.map((k, i) => ({ id: k.id, name: k.name, variant: i }))),
-  );
+  halls = village.halls.map((h) => new HallMap(h, itemsOf(h.kind as HallKind).map((x, i) => ({ id: x.id, name: x.name, variant: variantOf(x, i) }))));
   // Qui était dans l'ancienne salle se retrouve devant sa porte.
   for (const v of villagers) if (old.includes(v.where as HallMap)) v.exit();
   if (old.includes(player.where as HallMap)) {
     const m = halls[old.indexOf(player.where as HallMap)];
     setMap(m, m.spawn[0], m.spawn[1] - 0.6, 'up');
   }
-  const [forge, library] = [halls.find((h) => h.house.kind === 'forge')!, halls.find((h) => h.house.kind === 'library')!];
-  for (const v of villagers) {
-    v.visits = [
-      ...res.tools.filter((t) => t.agents.includes(v.agent.id)).map((t) => ({ hall: forge, ref: t.id, name: t.name })),
-      ...res.kbs.filter((k) => k.agents.includes(v.agent.id)).map((k) => ({ hall: library, ref: k.id, name: k.name })),
-    ];
-  }
-  $('res-count').textContent = `${res.tools.length} outil${res.tools.length > 1 ? 's' : ''} · ${res.kbs.length} base${res.kbs.length > 1 ? 's' : ''}`;
+  for (const v of villagers)
+    v.visits = halls.flatMap((hall) => itemsOf(hall.kind).filter((x) => x.agents.includes(v.agent.id)).map((x) => ({ hall, ref: x.id, name: x.name })));
+  const n = (k: number, one: string, many: string) => `${k} ${k > 1 ? many : one}`;
+  $('res-count').textContent = [n(res.projects.length, 'projet', 'projets'), n(res.tools.length, 'outil', 'outils'), n(res.kbs.length, 'base', 'bases'), n(res.automations.length, 'automatisation', 'automatisations')].join(' · ');
 }
 
 function resourceOf(st: Station): Resource | undefined {
-  return [...resources.tools, ...resources.kbs].find((r) => r.id === st.ref);
+  const m = player.where;
+  return m instanceof HallMap ? itemsOf(m.kind).find((r) => r.id === st.ref) : undefined;
 }
 
 function openStation(st: Station) {
   const r = resourceOf(st);
   if (!r || !panel) return;
   walkingToStation = undefined;
+  walkingToMailbox = false;
   player.path = [];
   player.faceTowards(st.obj.x + 0.5, st.obj.y + 0.5);
   panel.show(r);
@@ -286,9 +344,11 @@ function stationAt(cx: number, cy: number): Station | undefined {
   });
 }
 
+const STATION_VERB: Record<Resource['kind'], string> = { tool: 'Examiner l’outil', kb: 'Consulter', automation: 'Lire l’automatisation', stock: 'Voir les fichiers de', project: 'Voir le projet' };
+
 function hallLabel(h: HallMap) {
-  const n = h.stations.length;
-  return h.house.kind === 'forge' ? `Entrer dans la forge · ${n} outil${n > 1 ? 's' : ''}` : `Entrer dans la bibliothèque · ${n} base${n > 1 ? 's' : ''} de connaissance`;
+  const n = h.stations.length, info = HALLS[h.kind];
+  return `Entrer dans ${info.name} · ${n} ${n > 1 ? info.unit[1] : info.unit[0]}`;
 }
 
 // ---------------------------------------------------------------- Maisons : entrer, sortir
@@ -328,6 +388,7 @@ function setMap(m: TileMap, x: number, y: number, facing: Walker['facing']) {
   walkingTo = undefined;
   walkingToDoor = undefined;
   walkingToStation = undefined;
+  walkingToMailbox = false;
   keys.clear();
   $('roster').hidden = true;
   panel?.close();
@@ -345,6 +406,7 @@ const MOVE: Record<string, [number, number]> = {
 function interact() {
   if (target) return talkTo(target);
   if (station) return openStation(station);
+  if (nearMailbox()) return openInbox();
   const door = doorHere();
   if (door) return goInside(door);
   if (onExit()) return goOutside();
@@ -360,6 +422,7 @@ addEventListener('keydown', (e) => {
     walkingTo = undefined;
     walkingToDoor = undefined;
     walkingToStation = undefined;
+  walkingToMailbox = false;
     e.preventDefault();
   } else if (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter') {
     e.preventDefault();
@@ -392,7 +455,8 @@ canvas.addEventListener('pointermove', (e) => {
   if (!playing) return;
   hover = villagerAt(e.clientX, e.clientY);
   hoverStation = hover ? undefined : stationAt(e.clientX, e.clientY);
-  canvas.style.cursor = hover || hoverStation ? 'pointer' : '';
+  hoverMailbox = !hover && mailboxAt(e.clientX, e.clientY);
+  canvas.style.cursor = hover || hoverStation || hoverMailbox ? 'pointer' : '';
 });
 canvas.addEventListener('pointerdown', (e) => {
   if (!playing) return;
@@ -402,13 +466,21 @@ canvas.addEventListener('pointerdown', (e) => {
   walkingTo = undefined;
   walkingToDoor = undefined;
   walkingToStation = undefined;
+  walkingToMailbox = false;
   if (v) {
     if (Math.hypot(v.x - player.x, v.y - player.y) < 1.6) return talkTo(v);
     walkingTo = v;
     walkNear(v);
     return;
   }
-  // Clic sur un établi ou un pupitre : on y va, puis la fiche s'ouvre.
+  // Clic sur la boîte aux lettres : on y va, puis la boîte de réception s'ouvre.
+  if (mailboxAt(e.clientX, e.clientY)) {
+    if (nearMailbox()) return openInbox();
+    const o = village.mailbox;
+    if (player.goTo(village, o.x - 1, o.y) || player.goTo(village, o.x, o.y + 1)) walkingToMailbox = true;
+    return;
+  }
+  // Clic sur un poste (établi, pupitre…) : on y va, puis la fiche s'ouvre.
   const st = stationAt(e.clientX, e.clientY);
   if (st) {
     if (Math.hypot(st.obj.x + 0.5 - player.x, st.obj.y + 0.5 - player.y) < 1.6) return openStation(st);
@@ -476,7 +548,7 @@ $('help-btn').addEventListener('click', () => {
   $('roster').hidden = true;
 });
 $('res-btn').addEventListener('click', () =>
-  toast('La forge (vos outils) et la bibliothèque (vos bases de connaissance) sont au nord de la place, de part et d’autre de la route.'),
+  toast('Au nord de la place : la forge (outils), la bibliothèque (bases de connaissance), la mairie (automatisations) et l’espace de travail (projets). Au sud : l’entrepôt (fichiers produits) et votre maison, avec sa boîte aux lettres.', 9000),
 );
 $('help-close').addEventListener('click', () => ($('help').hidden = true));
 
@@ -572,7 +644,12 @@ function updatePlayer(dt: number) {
   if (walkingToStation && !player.path.length) {
     const st = walkingToStation;
     walkingToStation = undefined;
+  walkingToMailbox = false;
     if (Math.hypot(st.obj.x + 0.5 - player.x, st.obj.y + 0.5 - player.y) < 1.8) openStation(st);
+  }
+  if (walkingToMailbox && !player.path.length) {
+    walkingToMailbox = false;
+    if (nearMailbox()) openInbox();
   }
   if (walkingTo) {
     if (walkingTo.where !== player.where) walkingTo = undefined;
@@ -617,17 +694,19 @@ function frame(now: number) {
     station = target ? undefined : nearStation();
     if (panel?.open && player.where instanceof HallMap && !player.path.length && !keys.size) {
       // La fiche se ferme quand on s'éloigne du poste.
-      const st = player.where.station(panel.current!.id);
+      const st = panel.current && player.where.station(panel.current.id);
       if (st && Math.hypot(st.obj.x + 0.5 - player.x, st.obj.y + 0.5 - player.y) > 3) panel.close();
     }
     if (target && target === talking) showPrompt(null);
-    else if (station) showPrompt(`${resourceOf(station)?.kind === 'tool' ? 'Examiner l’outil' : 'Consulter'} « ${station.obj.label} »`);
+    else if (station) showPrompt(`${STATION_VERB[resourceOf(station)?.kind ?? 'kb']} « ${station.obj.label} »`);
+    else if (nearMailbox()) showPrompt(inboxTodo ? `Relever le courrier · ${inboxTodo} à traiter` : 'Ouvrir la boîte de réception');
     else if (target) showPrompt(`Parler à ${target.agent.name}${target.agent.role ? ` · ${target.agent.role}` : ''}`);
     else {
       const door = doorHere();
       if (door) {
         const who = residents(door);
         if (door instanceof HallMap) showPrompt(hallLabel(door));
+        else if (door === home) showPrompt('Rentrer chez vous');
         else showPrompt(who.length ? `Entrer chez ${who.length > 3 ? `${who.slice(0, 3).join(', ')}…` : who.join(', ')}` : 'Entrer');
       } else showPrompt(onExit() ? 'Sortir' : null);
     }
@@ -636,7 +715,8 @@ function frame(now: number) {
       if (document.activeElement?.id !== 'roster-search' || !$<HTMLInputElement>('roster-search').value) renderRoster();
     }
   }
-  renderer.render({ map: player.where, player, villagers, target, hover, station: (hoverStation ?? station)?.obj, time: t, night: nightFactor() }, dt);
+  const mail = { obj: village.mailbox, count: inboxTodo, focus: hoverMailbox || (!target && nearMailbox()) };
+  renderer.render({ map: player.where, player, villagers, target, hover, station: (hoverStation ?? station)?.obj, mail, time: t, night: nightFactor() }, dt);
   requestAnimationFrame(frame);
 }
 

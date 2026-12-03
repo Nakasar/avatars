@@ -459,3 +459,15 @@ html, body {
 @media (max-width: 560px) {
   .res { top: 56px; right: 6px; left: 6px; bottom: 6px; width: auto; }
 }
+.res-body .quote { border-left: 3px solid var(--parchment-dark); padding-left: 8px; white-space: pre-wrap; font-size: 13px; }
+.res-body .attn { background: #f3e1a8; border-radius: 6px; padding: 4px 8px; font-weight: 600; font-size: 13px; }
+.res-counts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; text-align: center; font-size: 11px; }
+.res-counts div { background: rgba(255, 255, 255, 0.45); border-radius: 6px; padding: 4px 2px; display: flex; flex-direction: column; }
+.res-counts b { font-size: 17px; color: var(--wood); }
+.res-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; }
+.res-board h4 { margin: 0 0 4px; font-size: 12px; }
+.res-ticket { background: #fffaf0; border: 1px solid var(--parchment-dark); border-radius: 6px; padding: 4px 6px; margin-bottom: 4px; }
+.res-tabs { display: flex; gap: 6px; }
+.res-tabs .chip.on { background: var(--accent); }
+.linkish { font: inherit; font-weight: 700; color: var(--wood); background: none; border: none; padding: 0; text-align: left; cursor: pointer; text-decoration: underline dotted; overflow-wrap: anywhere; }
+.linkish.small { font-size: 12px; align-self: flex-start; margin-top: 2px; }
