@@ -1,6 +1,6 @@
 import type { HallKind } from './map';
 
-export type WorldTheme = 'medieval' | 'cyberpunk';
+export type WorldTheme = 'medieval' | 'cyberpunk' | 'starwars';
 
 export interface ThemeInfo {
   id: WorldTheme;
@@ -12,13 +12,14 @@ export interface ThemeInfo {
 export const WORLD_THEMES: ReadonlyArray<ThemeInfo> = [
   { id: 'medieval', label: 'Village Médiéval Fantastique', short: 'Médiéval', icon: '🏰' },
   { id: 'cyberpunk', label: 'Quartier Cyberpunk', short: 'Cyberpunk', icon: '🌆' },
+  { id: 'starwars', label: 'Avant-poste Star Wars', short: 'Star Wars', icon: '🌌' },
 ];
 
 const STORAGE_KEY = 'breign-world:theme';
 let current: WorldTheme = 'medieval';
 
 function isTheme(v: string | null | undefined): v is WorldTheme {
-  return v === 'medieval' || v === 'cyberpunk';
+  return v === 'medieval' || v === 'cyberpunk' || v === 'starwars';
 }
 
 /** Charge le skin persisté dans le navigateur (avec surcharge optionnelle `?theme=…`). */
@@ -44,6 +45,10 @@ export function isCyber(): boolean {
   return current === 'cyberpunk';
 }
 
+export function isStarWars(): boolean {
+  return current === 'starwars';
+}
+
 export function themeInfo(id: WorldTheme = current): ThemeInfo {
   return WORLD_THEMES.find((t) => t.id === id) ?? WORLD_THEMES[0];
 }
@@ -61,8 +66,9 @@ export function setTheme(next: WorldTheme): WorldTheme {
 
 /** Couleur de fond hors-carte selon le thème et si la carte est extérieure. */
 export function themeOutside(outdoor: boolean, medievalFallback: string): string {
-  if (!isCyber()) return medievalFallback;
-  return outdoor ? '#111521' : '#090c14';
+  if (current === 'cyberpunk') return outdoor ? '#111521' : '#090c14';
+  if (current === 'starwars') return outdoor ? '#9e7545' : '#0b0e17';
+  return medievalFallback;
 }
 
 const CYBER_HALL_NAMES: Record<HallKind, { name: string; at: string }> = {
@@ -73,11 +79,23 @@ const CYBER_HALL_NAMES: Record<HallKind, { name: string; at: string }> = {
   workspace: { name: 'le cyber-bar', at: 'au cyber-bar' },
 };
 
+const STARWARS_HALL_NAMES: Record<HallKind, { name: string; at: string }> = {
+  forge: { name: 'l’atelier droïde', at: 'à l’atelier droïde' },
+  library: { name: 'les archives Jedi', at: 'aux archives Jedi' },
+  townhall: { name: 'le poste de commandement', at: 'au poste de commandement' },
+  warehouse: { name: 'le hangar cargo', at: 'au hangar cargo' },
+  workspace: { name: 'la cantina', at: 'à la cantina' },
+};
+
 /** Nom affiché d'un bâtiment de ressource, adapté au thème actif. */
 export function hallDisplayName(kind: HallKind, medievalName: string): string {
-  return isCyber() ? CYBER_HALL_NAMES[kind].name : medievalName;
+  if (current === 'cyberpunk') return CYBER_HALL_NAMES[kind].name;
+  if (current === 'starwars') return STARWARS_HALL_NAMES[kind].name;
+  return medievalName;
 }
 
 export function hallDisplayAt(kind: HallKind, medievalAt: string): string {
-  return isCyber() ? CYBER_HALL_NAMES[kind].at : medievalAt;
+  if (current === 'cyberpunk') return CYBER_HALL_NAMES[kind].at;
+  if (current === 'starwars') return STARWARS_HALL_NAMES[kind].at;
+  return medievalAt;
 }
