@@ -1,4 +1,4 @@
-import { Ground, HALLS, HallMap, Room, project, type HallKind, unproject, type TileMap, type WorldObject } from './map';
+import { Ground, HALLS, HallMap, project, unproject, type TileMap, type WorldObject } from './map';
 import { canvas as makeCanvas, ellipse, type Ctx } from './pixel';
 import { bakeGround, drawWater, objectSprite, setWallTone } from './sprites';
 import type { Villager, Walker } from './entities';
@@ -69,7 +69,7 @@ export class Renderer {
   setMap(map: TileMap) {
     if (map === this.map) return;
     this.map = map;
-    if (map instanceof Room) setWallTone(map instanceof HallMap ? HALLS[map.house.kind as HallKind].tone : map.house.variant);
+    if (map.wallTone !== undefined) setWallTone(map.wallTone);
     let b = this.baked.get(map);
     if (!b) {
       const water: Array<[number, number]> = [];
@@ -178,35 +178,192 @@ export class Renderer {
     }
     for (const it of sortIso(items)) it.draw();
 
-    // Nuit : teinte bleutée puis halos des lampadaires et fenêtres.
+    // Petites touches de vie : fumées de cheminées et étincelles de la forge.
+    if (this.map.outdoor) {
+      for (const o of this.map.objects) {
+        if (o.kind !== 'forge' && o.kind !== 'home' && !(o.kind === 'house' && o.variant % 2 === 0)) continue;
+        const [cx, cy] = o.kind === 'forge' ? this.wp(o.x + 0.72, o.y + 0.62) : this.wp(o.x + 2.35, o.y + 0.95);
+        const sx = cx - this.left;
+        const sy = cy - this.top - (o.kind === 'forge' ? 68 : 57);
+        if (sx < -24 || sy < -36 || sx > bw + 24 || sy > bh + 24) continue;
+        const puffs = o.kind === 'forge' ? 4 : 2;
+        for (let k = 0; k < puffs; k++) {
+          const p = (s.time * (o.kind === 'forge' ? 0.55 : 0.35) + k / puffs + (o.x * 0.13)) % 1;
+          const px0 = Math.round(sx + Math.sin(p * 5 + o.x) * 2 + p * 6);
+          const py0 = Math.round(sy - p * (o.kind === 'forge' ? 22 : 14));
+          const sz = p < 0.35 ? 2 : p < 0.7 ? 3 : 2;
+          b.globalAlpha = (1 - p) * (o.kind === 'forge' ? 0.42 : 0.28);
+          b.fillStyle = o.kind === 'forge' ? '#b8b0a8' : '#e8e2d6';
+          b.fillRect(px0, py0, sz, sz);
+        }
+        if (o.kind === 'forge') {
+          // Petites étincelles orangées qui montent du haut-fourneau.
+          b.globalAlpha = 0.85;
+          for (let k = 0; k < 2; k++) {
+            const p = (s.time * 1.1 + k * 0.5) % 1;
+            const ex = Math.round(sx + Math.sin(s.time * 4 + k * 3) * 3);
+            const ey = Math.round(sy - 1 - p * 12);
+            b.fillStyle = p < 0.5 ? '#ffe066' : '#ff7a20';
+            b.fillRect(ex, ey, 1, 1);
+          }
+        }
+      }
+      b.globalAlpha = 1;
+    }
+
+    // Nuit : teinte bleutée puis halos adaptés (forge ardente, bibliothèque arcanique, lanternes dorées).
     if (night > 0.02) {
       const n = night;
       b.globalCompositeOperation = 'multiply';
       const mix = (a: number, c: number) => Math.round(a + (c - a) * n);
-      b.fillStyle = `rgb(${mix(255, 70)}, ${mix(255, 82)}, ${mix(255, 150)})`;
+      b.fillStyle = `rgb(${mix(255, 64)}, ${mix(255, 76)}, ${mix(255, 148)})`;
       b.fillRect(0, 0, bw, bh);
       b.globalCompositeOperation = 'lighter';
-      for (const o of this.map.objects) {
-        let lx: number, ly: number, r: number;
-        if (o.kind === 'lamp') {
-          [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
-          ly -= 18;
-          r = 34;
-        } else if (o.kind === 'house' || o.kind === 'home' || o.kind in HALLS) {
-          [lx, ly] = this.wp(o.x + 2, o.y + 3.6);
-          ly -= 4;
-          r = 40;
-        } else continue;
-        lx -= this.left;
-        ly -= this.top;
-        if (lx < -r || ly < -r || lx > bw + r || ly > bh + r) continue;
-        const g = b.createRadialGradient(lx, ly, 0, lx, ly, r);
-        g.addColorStop(0, `rgba(255, 196, 110, ${0.42 * n})`);
-        g.addColorStop(1, 'rgba(255, 196, 110, 0)');
+      const glow = (lx: number, ly: number, r: number, rgb: string, alpha: number) => {
+        const gx = lx - this.left, gy = ly - this.top;
+        if (gx < -r || gy < -r || gx > bw + r || gy > bh + r) return;
+        const g = b.createRadialGradient(gx, gy, 0, gx, gy, r);
+        g.addColorStop(0, `rgba(${rgb}, ${alpha * n})`);
+        g.addColorStop(1, `rgba(${rgb}, 0)`);
         b.fillStyle = g;
-        b.fillRect(lx - r, ly - r, r * 2, r * 2);
+        b.fillRect(gx - r, gy - r, r * 2, r * 2);
+      };
+      const flicker = 0.92 + Math.sin(s.time * 7.5) * 0.08;
+      for (const o of this.map.objects) {
+        if (o.kind === 'lamp') {
+          const [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
+          glow(lx + 4, ly - 24, 36, '255, 200, 112', 0.44 * flicker);
+        } else if (o.kind === 'forge') {
+          // Lueur de braise ardente dans la cour ouverte + sommet du haut-fourneau.
+          const [fx, fy] = this.wp(o.x + 1.1, o.y + 2.5);
+          glow(fx, fy - 4, 48, '255, 120, 42', 0.56 * flicker);
+          const [cx, cy] = this.wp(o.x + 0.7, o.y + 0.6);
+          glow(cx, cy - 64, 26, '255, 108, 36', 0.36 * flicker);
+        } else if (o.kind === 'library') {
+          // Halo arcanique bleu-turquoise des vitraux et de la flèche-observatoire.
+          const [lx, ly] = this.wp(o.x + 1.6, o.y + 3.0);
+          glow(lx, ly - 8, 46, '118, 224, 255', 0.44);
+          const [tx, ty] = this.wp(o.x + 2.25, o.y + 0.55);
+          glow(tx, ty - 62, 32, '140, 232, 255', 0.38);
+        } else if (o.kind === 'townhall') {
+          const [lx, ly] = this.wp(o.x + 2.7, o.y + 2.2);
+          glow(lx, ly - 8, 48, '255, 206, 118', 0.48);
+          const [tx, ty] = this.wp(o.x + 1.5, o.y + 1.5);
+          glow(tx, ty - 56, 30, '255, 224, 140', 0.36);
+        } else if (o.kind === 'workspace') {
+          const [lx, ly] = this.wp(o.x + 2.2, o.y + 2.8);
+          glow(lx, ly - 8, 44, '255, 200, 110', 0.44);
+          const [cx, cy] = this.wp(o.x + 1.5, o.y + 1.5);
+          glow(cx, cy - 48, 26, '255, 218, 122', 0.38);
+        } else if (o.kind === 'home') {
+          const [lx, ly] = this.wp(o.x + 1.5, o.y + 3.1);
+          glow(lx, ly - 6, 48, '255, 204, 112', 0.5);
+        } else if (o.kind === 'house' || o.kind in HALLS) {
+          const [lx, ly] = this.wp(o.x + 1.9, o.y + 3.3);
+          glow(lx, ly - 5, 40, '255, 196, 110', 0.42);
+        }
+      }
+      // Lucioles dorées autour de l'étang la nuit.
+      if (this.map.outdoor && this.water.length) {
+        for (let i = 0; i < 8; i++) {
+          const [wx, wy] = this.wp(41 + Math.sin(s.time * 0.45 + i * 2.1) * 6, 42 + Math.cos(s.time * 0.38 + i * 1.7) * 5);
+          const fx = Math.round(wx - this.left), fy = Math.round(wy - this.top - 8 - Math.sin(s.time * 2 + i) * 3);
+          if (fx < 0 || fy < 0 || fx >= bw || fy >= bh) continue;
+          const pulse = 0.4 + 0.6 * Math.max(0, Math.sin(s.time * 2.6 + i * 1.9));
+          b.fillStyle = `rgba(218, 255, 140, ${pulse * n})`;
+          b.fillRect(fx, fy, 1, 1);
+        }
       }
       b.globalCompositeOperation = 'source-over';
+    }
+
+    // Ambiance intérieure : douce pénombre chaleureuse, lueurs des foyers/torches/braseros/fenêtres et particules !
+    if (!this.map.outdoor) {
+      const isLibrary = this.map.wallTone === 9;
+      const isForge = this.map.wallTone === 8;
+      // Légère ambiance feutrée pour que les foyers, bougies, vitraux et braseros rayonnent vraiment.
+      b.globalCompositeOperation = 'multiply';
+      b.fillStyle = isLibrary ? 'rgb(214, 222, 245)' : isForge ? 'rgb(218, 206, 200)' : 'rgb(236, 228, 218)';
+      b.fillRect(0, 0, bw, bh);
+
+      b.globalCompositeOperation = 'lighter';
+      const glow = (lx: number, ly: number, r: number, rgb: string, alpha: number) => {
+        const gx = lx - this.left, gy = ly - this.top;
+        if (gx < -r || gy < -r || gx > bw + r || gy > bh + r) return;
+        const g = b.createRadialGradient(gx, gy, 0, gx, gy, r);
+        g.addColorStop(0, `rgba(${rgb}, ${alpha})`);
+        g.addColorStop(1, `rgba(${rgb}, 0)`);
+        b.fillStyle = g;
+        b.fillRect(gx - r, gy - r, r * 2, r * 2);
+      };
+      const fl = 0.92 + Math.sin(s.time * 7.2) * 0.08;
+      for (const o of this.map.objects) {
+        if (o.kind === 'furnace') {
+          const [lx, ly] = this.wp(o.x + 1, o.y + 0.8);
+          glow(lx, ly - 10, 62, '255, 130, 48', 0.42 * fl);
+        } else if (o.kind === 'hearth') {
+          const [lx, ly] = this.wp(o.x + 1, o.y + 0.7);
+          glow(lx, ly - 10, 52, '255, 165, 76', 0.34 * fl);
+        } else if (o.kind === 'brazier') {
+          const [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
+          if (o.variant % 2 === 1) glow(lx, ly - 22, 46, '112, 224, 255', 0.34 * (0.94 + Math.sin(s.time * 3) * 0.06));
+          else glow(lx, ly - 22, 46, '255, 162, 68', 0.34 * fl);
+        } else if (o.kind === 'orrery') {
+          const [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
+          glow(lx, ly - 24, 42, '124, 228, 255', 0.32 * (0.92 + Math.sin(s.time * 2.5) * 0.08));
+        } else if (o.kind === 'cauldron') {
+          const [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
+          glow(lx, ly - 12, 30, o.variant % 2 ? '210, 130, 255' : '118, 235, 128', 0.24);
+        } else if (o.kind === 'desk') {
+          const [lx, ly] = this.wp(o.x + 0.5, o.y + 1.4);
+          glow(lx, ly - 16, 26, o.variant % 2 === 0 || o.variant === 3 ? '120, 214, 255' : '255, 208, 122', 0.22);
+        } else if (o.kind === 'wall' && o.variant === 3) {
+          const [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
+          glow(lx, ly - 28, 34, isLibrary ? '124, 222, 255' : '255, 186, 92', 0.28 * fl);
+        } else if (o.kind === 'wall' && o.variant === 1) {
+          // Rayon de lumière douce tombant au sol devant chaque fenêtre !
+          const [lx, ly] = o.side === 'x' ? this.wp(o.x + 0.5, o.y + 1.35) : this.wp(o.x + 1.35, o.y + 0.5);
+          const col = s.night > 0.5 ? '130, 175, 255' : isLibrary ? '155, 225, 255' : '255, 236, 182';
+          glow(lx, ly - 4, 34, col, s.night > 0.5 ? 0.14 : 0.2);
+        }
+      }
+
+      // Petites étincelles / bulles d'alchimie / paillettes arcaniques vivantes !
+      b.globalCompositeOperation = 'source-over';
+      for (const o of this.map.objects) {
+        if (o.kind === 'furnace' || o.kind === 'hearth') {
+          const [wx, wy] = this.wp(o.x + 1, o.y + 0.65);
+          for (let k = 0; k < 2; k++) {
+            const p = (s.time * 0.9 + k * 0.5 + o.x * 0.2) % 1;
+            const ex = Math.round(wx - this.left + Math.sin(s.time * 4 + k * 3) * 4);
+            const ey = Math.round(wy - this.top - 10 - p * 12);
+            b.globalAlpha = 1 - p;
+            b.fillStyle = p < 0.5 ? '#ffe378' : '#ff7b24';
+            b.fillRect(ex, ey, 1, 1);
+          }
+        } else if (o.kind === 'cauldron') {
+          const [wx, wy] = this.wp(o.x + 0.5, o.y + 0.5);
+          for (let k = 0; k < 2; k++) {
+            const p = (s.time * 0.7 + k * 0.5) % 1;
+            const bx = Math.round(wx - this.left + Math.sin(s.time * 3 + k * 2) * 3);
+            const by = Math.round(wy - this.top - 14 - p * 10);
+            b.globalAlpha = 1 - p;
+            b.fillStyle = o.variant % 2 ? '#e4a3ff' : '#96f586';
+            b.fillRect(bx, by, 1, 1);
+          }
+        } else if (o.kind === 'orrery' || (o.kind === 'brazier' && o.variant % 2 === 1)) {
+          const [wx, wy] = this.wp(o.x + 0.5, o.y + 0.5);
+          for (let k = 0; k < 2; k++) {
+            const a = s.time * 1.4 + k * Math.PI;
+            const sx = Math.round(wx - this.left + Math.cos(a) * 7);
+            const sy = Math.round(wy - this.top - 24 + Math.sin(a * 1.5) * 4);
+            b.globalAlpha = 0.75;
+            b.fillStyle = k === 0 ? '#a8f2ff' : '#ffe894';
+            b.fillRect(sx, sy, 1, 1);
+          }
+        }
+      }
+      b.globalAlpha = 1;
     }
 
     const ctx = this.ctx;

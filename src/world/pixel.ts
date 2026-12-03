@@ -78,6 +78,44 @@ export function fillPoly(ctx: Ctx, pts: Pt[], color: string) {
   }
 }
 
+/** Remplit un polygone pixel par pixel avec une couleur calculée (tuiles, pierre, chaume…). */
+export function fillPolyFn(ctx: Ctx, pts: Pt[], colorAt: (x: number, y: number) => string | null) {
+  let minY = Infinity, maxY = -Infinity;
+  for (const [, y] of pts) {
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+  }
+  for (let y = Math.floor(minY); y <= Math.ceil(maxY); y++) {
+    const cy = y + 0.5;
+    const xs: number[] = [];
+    for (let i = 0; i < pts.length; i++) {
+      const [x1, y1] = pts[i];
+      const [x2, y2] = pts[(i + 1) % pts.length];
+      if ((y1 <= cy && y2 > cy) || (y2 <= cy && y1 > cy)) xs.push(x1 + ((cy - y1) / (y2 - y1)) * (x2 - x1));
+    }
+    xs.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const a = Math.round(xs[i]), b = Math.round(xs[i + 1]);
+      for (let x = a; x < b; x++) {
+        const c = colorAt(x, y);
+        if (c) {
+          ctx.fillStyle = c;
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    }
+  }
+}
+
+/** Trace le contour d'un polygone d'un pixel d'épaisseur. */
+export function strokePoly(ctx: Ctx, pts: Pt[], color: string) {
+  for (let i = 0; i < pts.length; i++) {
+    const [x0, y0] = pts[i];
+    const [x1, y1] = pts[(i + 1) % pts.length];
+    line(ctx, x0, y0, x1, y1, color);
+  }
+}
+
 /** Ligne d'un pixel d'épaisseur (Bresenham). */
 export function line(ctx: Ctx, x0: number, y0: number, x1: number, y1: number, color: string) {
   ctx.fillStyle = color;
@@ -112,12 +150,28 @@ export function ellipse(ctx: Ctx, cx: number, cy: number, rx: number, ry: number
   }
 }
 
+/** Mélange linéaire entre deux couleurs #rrggbb. */
+export function mixHex(a: string, b: string, t: number) {
+  const k = Math.max(0, Math.min(1, t));
+  const na = parseInt(a.slice(1), 16), nb = parseInt(b.slice(1), 16);
+  const r = Math.round(((na >> 16) & 255) * (1 - k) + ((nb >> 16) & 255) * k);
+  const g = Math.round(((na >> 8) & 255) * (1 - k) + ((nb >> 8) & 255) * k);
+  const bl = Math.round((na & 255) * (1 - k) + (nb & 255) * k);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | bl).toString(16).slice(1)}`;
+}
+
 /** Assombrit (k < 0) ou éclaircit (k > 0) une couleur #rrggbb. */
 export function shade(hex: string, k: number) {
   const n = parseInt(hex.slice(1), 16);
   const f = (c: number) => Math.max(0, Math.min(255, Math.round(k < 0 ? c * (1 + k) : c + (255 - c) * k)));
   const r = f((n >> 16) & 255), g = f((n >> 8) & 255), b = f(n & 255);
   return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
+
+/** Nuance pixel art avec décalage de teinte : ombres froides (indigo-brun), lumières dorées. */
+export function tone(hex: string, k: number) {
+  if (k === 0) return hex;
+  return k < 0 ? mixHex(hex, '#20182b', Math.min(0.88, -k)) : mixHex(hex, '#fff2cf', Math.min(0.88, k));
 }
 
 /** Ajoute un contour sombre d'un pixel autour des parties opaques (lisibilité « sprite »). */
