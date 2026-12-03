@@ -40,9 +40,20 @@ const LINES = [
   'Vous avez vu l’étang au sud-est ? On y pêche de drôles de poissons.',
 ];
 
-export async function demoReply(v: Villager, _text: string, update: (t: string) => void) {
+export async function demoReply(v: Villager, _text: string, update: (t: string) => void, onTools?: (all: string[]) => void) {
   const i = (v.agent.id.length + Math.floor(Math.random() * LINES.length)) % LINES.length;
   const line = LINES[i];
+  // Quelques appels d'outils fictifs, l'un après l'autre, pour montrer le suivi en direct.
+  const calls = [
+    ...DEMO_RESOURCES.tools.filter((t) => t.agents.includes(v.agent.id)).map((t) => `mcp__${t.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]+/g, '_')}__lire`),
+    ...(DEMO_RESOURCES.kbs.some((k) => k.agents.includes(v.agent.id)) ? ['search_knowledge_base'] : []),
+  ].slice(0, 3);
+  const used: string[] = [];
+  for (const c of calls) {
+    used.push(c);
+    onTools?.([...used]);
+    await sleep(900);
+  }
   await sleep(600);
   for (let k = 1; k <= line.length; k += 3) {
     update(line.slice(0, k));

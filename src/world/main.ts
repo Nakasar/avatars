@@ -4,7 +4,8 @@ import { breignConfig, CALLBACK_PATH, clearSession, isSignedIn, revokeLogin, ses
 import { loadSettings, saveSettings, type AppSettings } from '../settings';
 import { Chat } from './chat';
 import { DEMO_AGENTS, DEMO_RESOURCES } from './demo';
-import { Villager, Walker, type AgentInfo } from './entities';
+import { ActivityTracker } from './activity';
+import { Villager, Walker, type AgentInfo, type Visit } from './entities';
 import { HALLS, HallMap, InteriorMap, Room, VillageMap, type HallKind, type Station, type TileMap } from './map';
 import { Renderer } from './render';
 import { loadResources, NO_RESOURCES, toolVariant, type OrgResources, type Resource } from './resources';
@@ -54,6 +55,7 @@ let station: Station | undefined;
 let hoverStation: Station | undefined;
 let hoverMailbox = false;
 let panel: ResourcePanel | undefined;
+let tracker: ActivityTracker | undefined;
 let orgId: string | undefined;
 
 // ---------------------------------------------------------------- Écran d'accueil et connexion
@@ -169,6 +171,13 @@ function start(agents: AgentInfo[], name: string, s: AppSettings | null) {
   chat = new Chat(s);
   chat.onClose = (v) => v.endTalk();
   chat.onRead = () => void refreshOverview();
+  tracker = new ActivityTracker(s);
+  tracker.skip = (id) => Boolean(villagers.find((v) => v.agent.id === id)?.thinking);
+  tracker.onTools = (id, names) => {
+    const v = villagers.find((x) => x.agent.id === id);
+    if (v) for (const n of names) v.useTool(n, resolveTool(v, n));
+  };
+  chat.onTools = (v, tools, key) => tracker?.feed(v.agent.id, key, tools);
   panel = new ResourcePanel(s, () => villagers);
   panel.onAgent = (v) => summonAndTalk(v);
   panel.orgId = orgId;
@@ -188,12 +197,14 @@ function start(agents: AgentInfo[], name: string, s: AppSettings | null) {
   playing = true;
   canvas.focus();
   if (s && orgId) {
-    void refreshOverview();
     void refreshInbox();
-    setInterval(() => {
-      void refreshOverview();
-      void refreshInbox();
-    }, 30_000);
+    setInterval(() => void refreshInbox(), 30_000);
+    // L'aperçu est relu plus souvent quand un agent répond, pour suivre ses outils en direct.
+    const loop = async () => {
+      const busy = await refreshOverview();
+      setTimeout(() => void loop(), busy ? 6_000 : 30_000);
+    };
+    void loop();
   }
   if (!sessionStorage.getItem('breign-world:help')) {
     sessionStorage.setItem('breign-world:help', '1');
@@ -203,18 +214,65 @@ function start(agents: AgentInfo[], name: string, s: AppSettings | null) {
 }
 
 /** Non-lus, réponses en cours et questions en attente, agent par agent (aperçu du chat Breign). */
-async function refreshOverview() {
-  if (!orgId || !isSignedIn(settings)) return;
+async function refreshOverview(): Promise<boolean> {
+  if (!orgId || !isSignedIn(settings)) return false;
   try {
     const list = await new ConversationsApi(new Configuration(breignConfig(settings))).getAgentChatOverview(orgId, 3);
     const byId = new Map(list.map((e) => [e.agentId, e]));
+    let busy = false;
     for (const v of villagers) {
       const e = byId.get(v.agent.id);
       v.status = { unread: e?.totalUnreadCount ?? e?.unreadCount ?? 0, generating: Boolean(e?.isGenerating), pending: e?.pendingHumanRequests ?? 0 };
+      if (!e?.isGenerating) continue;
+      busy = true;
+      // Réponse en cours (lancée ici ou ailleurs) : on suit ses appels d'outils.
+      const sessions = (e.recentSessions ?? []).filter((x) => x.isGenerating).map((x) => x.id);
+      for (const id of sessions.length ? sessions : [e.conversationId]) void tracker?.watch(v.agent.id, id);
     }
+    return busy;
   } catch (e) {
     console.warn('[world] aperçu des conversations indisponible', e);
+    return false;
   }
+}
+
+// ---------------------------------------------------------------- Outils appelés en direct
+const norm = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * Poste correspondant à un outil appelé par un agent. Le statut d'un message donne le nom de la
+ * fonction appelée (`create_pull_request`, `mcp__github__…`), pas l'identifiant de l'outil : on
+ * cherche le nom de l'outil de la forge dedans (ceux de l'agent d'abord), puis on reconnaît
+ * quelques familles (recherche dans une base, tickets, fichiers, automatisations).
+ */
+function resolveTool(v: Villager, name: string): Visit | undefined {
+  const n = norm(name), flat = n.replace(/ /g, ''), words = new Set(n.split(' '));
+  const hall = (k: HallKind) => halls.find((h) => h.kind === k);
+  const mine = (k: HallKind) => v.visits.find((x) => x.hall.kind === k);
+  const forge = hall('forge');
+  if (forge) {
+    const tools = [...resources.tools].sort((a, b) => Number(b.agents.includes(v.agent.id)) - Number(a.agents.includes(v.agent.id)));
+    const hit =
+      tools.find((t) => name.includes(t.id)) ??
+      tools.find((t) => {
+        const tn = norm(t.name).replace(/ /g, '');
+        return tn.length >= 3 && flat.includes(tn);
+      }) ??
+      tools.find((t) => norm(t.name).split(' ').some((w) => w.length >= 4 && words.has(w)));
+    if (hit) return { hall: forge, ref: hit.id, name: hit.name };
+  }
+  const family = (k: HallKind, re: RegExp) => {
+    if (!re.test(n)) return;
+    const h = hall(k);
+    const first = itemsOf(k)[0];
+    return mine(k) ?? (h && first ? { hall: h, ref: first.id, name: first.name } : undefined);
+  };
+  return (
+    family('library', /knowledge|\bkb\b|rag|document search|search doc/) ??
+    family('workspace', /ticket|project|board|kanban/) ??
+    family('warehouse', /artifact|artefact|workspace file|file/) ??
+    family('townhall', /schedul|automation|cron|reminder/)
+  );
 }
 
 function talkTo(v: Villager) {
