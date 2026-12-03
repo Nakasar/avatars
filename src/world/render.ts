@@ -32,6 +32,16 @@ export interface Scene {
   time: number;
   /** 0 : plein jour, 1 : pleine nuit. */
   night: number;
+  /** Mode aménagement : point suivi par la caméra (au lieu du joueur), en tuiles. */
+  focus?: [number, number];
+  /** Mode aménagement : emprise d'un bâtiment à poser (verte si possible, rouge sinon). */
+  ghost?: { x: number; y: number; w: number; h: number; door: [number, number]; ok: boolean; obj?: WorldObject };
+  /** Mode aménagement : bâtiment soulevé (estompé à sa place actuelle). */
+  lifted?: WorldObject;
+  /** Mode aménagement : bâtiment sélectionné (emprise surlignée). */
+  picked?: { x: number; y: number; w: number; h: number };
+  /** Mode aménagement : étiquettes au-dessus des bâtiments. */
+  labels?: Array<{ x: number; y: number; text: string; sub?: string; focus?: boolean }>;
 }
 
 /**
@@ -87,6 +97,18 @@ export class Renderer {
     this.ground = b;
     this.water = b.water;
     this.camX = this.camY = undefined;
+  }
+
+  /** Sol d'une carte modifiée (village réaménagé) : recalculé, sans recentrer la caméra. */
+  refreshMap(map: TileMap) {
+    this.baked.delete(map);
+    if (map !== this.map) return;
+    const water: Array<[number, number]> = [];
+    for (let y = 0; y < map.h; y++) for (let x = 0; x < map.w; x++) if (map.ground[map.idx(x, y)] === Ground.Water) water.push([x, y]);
+    const b = { ...bakeGround(map), water };
+    this.baked.set(map, b);
+    this.ground = b;
+    this.water = b.water;
   }
 
   /** Reconstruit les caches visuels après un changement de skin, sans recentrer la caméra. */
@@ -146,7 +168,7 @@ export class Renderer {
     const vw = pw / tex, vh = ph / tex;
     let fx: number, fy: number;
     if (this.map.outdoor) {
-      const [px, py] = this.wp(s.player.x, s.player.y);
+      const [px, py] = s.focus ? this.wp(...s.focus) : this.wp(s.player.x, s.player.y);
       fx = px;
       fy = py - 12;
     } else {
@@ -207,6 +229,15 @@ export class Renderer {
       ctx.drawImage(this.waterBuf, dx, dy, 32 * tex, 16 * tex);
     }
 
+    // Mode aménagement : emprises du bâtiment choisi et de l'endroit où le poser.
+    if (s.picked) this.footprint(s.picked, 'rgba(255, 233, 168, 0.28)', '#ffe9a8');
+    if (s.ghost) {
+      const g = s.ghost;
+      const [fill, line] = g.ok ? ['rgba(110, 220, 120, 0.35)', '#7cf08a'] : ['rgba(230, 70, 60, 0.35)', '#ff6b5e'];
+      this.footprint(g, fill, line);
+      this.footprint({ x: g.door[0], y: g.door[1], w: 1, h: 1 }, g.ok ? 'rgba(255, 233, 168, 0.55)' : 'rgba(230, 70, 60, 0.2)', line);
+    }
+
     // Objets et personnages visibles, triés en profondeur (coordonnées en pixels physiques).
     const items: Drawable[] = [];
     const night = this.map.outdoor ? s.night : 0;
@@ -219,7 +250,19 @@ export class Renderer {
       const sw = spr.img.width * tex, sh = spr.img.height * tex;
       if (dx > pw || dy > ph || dx + sw < 0 || dy + sh < 0) continue;
       const img = nightImg && spr.night ? spr.night : spr.img;
-      items.push({ ...box(o), sx: dx, sy: dy, sw, sh, draw: () => ctx.drawImage(img, dx, dy, sw, sh) });
+      const alpha = o === s.lifted ? 0.35 : 1;
+      items.push({ ...box(o), sx: dx, sy: dy, sw, sh, draw: () => this.drawAlpha(alpha, () => ctx.drawImage(img, dx, dy, sw, sh)) });
+    }
+    // Bâtiment porté : son aperçu, à l'endroit visé.
+    if (s.ghost?.obj) {
+      const o = s.ghost.obj;
+      const spr = objectSprite(o, this.map);
+      const [wx, wy] = this.wp(o.x, o.y);
+      const dx = Math.round((wx - spr.ax) * tex) - camPxX;
+      const dy = Math.round((wy - spr.ay) * tex) - camPxY;
+      const sw = spr.img.width * tex, sh = spr.img.height * tex;
+      const img = nightImg && spr.night ? spr.night : spr.img;
+      items.push({ ...box(o), sx: dx, sy: dy, sw, sh, draw: () => this.drawAlpha(s.ghost!.ok ? 0.75 : 0.4, () => ctx.drawImage(img, dx, dy, sw, sh)) });
     }
     const walkers: Walker[] = [...s.villagers.filter((v) => v.where === s.map), s.player];
     for (const w of walkers) {
@@ -453,6 +496,27 @@ export class Renderer {
     this.overlay(s);
   }
 
+  private drawAlpha(a: number, draw: () => void) {
+    if (a >= 1) return draw();
+    this.ctx.globalAlpha = a;
+    draw();
+    this.ctx.globalAlpha = 1;
+  }
+
+  /** Losange d'une emprise au sol (x, y, w, h en tuiles), en pixels physiques. */
+  private footprint(r: { x: number; y: number; w: number; h: number }, fill: string, stroke: string) {
+    const ctx = this.ctx, tex = this.tex;
+    const pts = [this.wp(r.x, r.y), this.wp(r.x + r.w, r.y), this.wp(r.x + r.w, r.y + r.h), this.wp(r.x, r.y + r.h)];
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo : ctx.moveTo).call(ctx, x * tex - this.camPxX, y * tex - this.camPxY));
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = Math.max(2, tex / 2);
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+  }
+
   /** Noms, occupations et bulles, en pleine résolution (HiDPI). */
   private overlay(s: Scene) {
     const ctx = this.ctx;
@@ -508,6 +572,25 @@ export class Renderer {
         }
       }
       ctx.globalAlpha = 1;
+    }
+    // Mode aménagement : qui habite où, et le nom des salles.
+    for (const l of s.labels ?? []) {
+      // Sous la porte : sans ambiguïté, même quand un grand bâtiment en cache un autre.
+      const [x, y] = this.worldToScreen(l.x, l.y);
+      const top = y + 6 * sCss + 12;
+      ctx.font = `700 ${l.focus ? 14 : 12}px ui-rounded, system-ui, sans-serif`;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(30, 20, 12, 0.85)';
+      ctx.fillStyle = l.focus ? '#ffe9a8' : '#fff8e6';
+      ctx.strokeText(l.text, x, top);
+      ctx.fillText(l.text, x, top);
+      if (l.sub) {
+        ctx.font = '500 11px ui-rounded, system-ui, sans-serif';
+        ctx.lineWidth = 3;
+        ctx.strokeText(l.sub, x, top + 14);
+        ctx.fillStyle = '#e8dcc0';
+        ctx.fillText(l.sub, x, top + 14);
+      }
     }
     for (const v of s.villagers) {
       if (v.where !== s.map) continue;

@@ -6,7 +6,8 @@ import { Chat } from './chat';
 import { DEMO_AGENTS, DEMO_RESOURCES } from './demo';
 import { ActivityTracker } from './activity';
 import { Villager, Walker, type AgentInfo, type Visit } from './entities';
-import { HALLS, HallMap, InteriorMap, Room, VillageMap, type HallKind, type Station, type TileMap } from './map';
+import { canRotate, HALLS, HallMap, InteriorMap, Room, VillageMap, type BuildingId, type HallKind, type Station, type TileMap } from './map';
+import { Arranger, loadArrangement, saveArrangement } from './arrange';
 import { Renderer } from './render';
 import { loadResources, NO_RESOURCES, toolVariant, type OrgResources, type Resource } from './resources';
 import { ResourcePanel } from './respanel';
@@ -23,7 +24,9 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 initTheme();
 let settings: AppSettings = adoptSharedOrg(loadSettings());
-const village = new VillageMap();
+/** Aménagement choisi par l'utilisateur (bâtiments déplacés, habitants), gardé dans le navigateur. */
+const arrangement = loadArrangement();
+const village = new VillageMap(arrangement.buildings);
 /** Un intérieur par maison, sur sa propre carte. */
 const interiors = village.houses.map((h) => new InteriorMap(h));
 /** La maison de l'utilisateur : il y apparaît, devant sa porte et sa boîte aux lettres. */
@@ -58,6 +61,11 @@ let hoverStation: Station | undefined;
 let hoverMailbox = false;
 let panel: ResourcePanel | undefined;
 let tracker: ActivityTracker | undefined;
+const arranger = new Arranger(village, (layout) => {
+  arrangement.buildings = layout;
+  saveArrangement(arrangement);
+  afterRelayout();
+});
 let orgId: string | undefined;
 
 // ---------------------------------------------------------------- Écran d'accueil et connexion
@@ -177,7 +185,7 @@ async function enter() {
 
 // ---------------------------------------------------------------- Le village
 function start(agents: AgentInfo[], name: string, s: AppSettings | null) {
-  villagers = agents.map((a, i) => new Villager(a, village, interiors[i % interiors.length]));
+  villagers = agents.map((a, i) => new Villager(a, village, homeOf(a.id, i)));
   orgId = agents.find((a) => a.organisationId)?.organisationId;
   chat = new Chat(s);
   chat.onClose = (v) => v.endTalk();
@@ -420,6 +428,161 @@ function hallLabel(h: HallMap) {
   return `Entrer dans ${hallDisplayName(h.kind, info.name)} · ${n} ${n > 1 ? info.unit[1] : info.unit[0]}`;
 }
 
+// ---------------------------------------------------------------- Aménagement du village
+/** Maison d'un agent : celle choisie dans l'aménagement, sinon la répartition par défaut. */
+function homeOf(agentId: string, i: number) {
+  const n = arrangement.residents[agentId];
+  return interiors[n !== undefined && n < interiors.length ? n : i % interiors.length];
+}
+
+/** Après un réaménagement : sol recalculé, personnages remis sur une case libre. */
+function afterRelayout() {
+  renderer.refreshMap(village);
+  for (const w of [player, ...villagers]) {
+    if (w.where !== village) continue;
+    w.path = [];
+    if (!village.isBlocked(...w.tile)) continue;
+    const free = nearestFree(w.tile);
+    if (free) [w.x, w.y] = [free[0] + 0.5, free[1] + 0.5];
+  }
+  walkingTo = undefined;
+  walkingToDoor = undefined;
+  walkingToStation = undefined;
+  walkingToMailbox = false;
+  renderArrange();
+}
+
+function nearestFree([tx, ty]: [number, number]): [number, number] | undefined {
+  for (let r = 1; r < 8; r++)
+    for (let dy = -r; dy <= r; dy++)
+      for (let dx = -r; dx <= r; dx++) if (!village.isBlocked(tx + dx, ty + dy)) return [tx + dx, ty + dy];
+  return undefined;
+}
+
+function buildingName(id: BuildingId): string {
+  if (id === 'home') return 'Votre maison';
+  if (id in HALLS) {
+    const n = hallDisplayName(id as HallKind, HALLS[id as HallKind].name);
+    return n.charAt(0).toUpperCase() + n.slice(1);
+  }
+  const who = residents(interiors[Number(id.split(':')[1])]);
+  if (!who.length) return 'Maison libre';
+  const names = who.length > 2 ? `${who.slice(0, 2).join(', ')}…` : who.join(' et ');
+  return /^[aeiouyhàâäéèêëîïôöûü]/i.test(names) ? `Maison d’${names}` : `Maison de ${names}`;
+}
+
+function arrangeLabels() {
+  return [...village.buildings].map(([id, b]) => ({
+    x: b.doorTile[0] + 0.5,
+    y: b.doorTile[1] + 0.5,
+    text: buildingName(id),
+    focus: id === arranger.picked,
+  }));
+}
+
+function openArrange() {
+  if (!(player.where === village)) return toast('Sortez dans le village pour l’aménager.', 3500);
+  chat?.close();
+  panel?.close();
+  $('roster').hidden = true;
+  $('help').hidden = true;
+  arranger.start([player.x, player.y]);
+  $('arrange').hidden = false;
+  $('arrange-btn').setAttribute('aria-pressed', 'true');
+  renderArrange();
+}
+
+function closeArrange() {
+  arranger.stop();
+  $('arrange').hidden = true;
+  $('arrange-btn').setAttribute('aria-pressed', 'false');
+  canvas.style.cursor = '';
+}
+
+/** Panneau de l'éditeur : bâtiment choisi, porte, habitants. */
+function renderArrange() {
+  if ($('arrange').hidden) return;
+  const id = arranger.picked;
+  const box = $('arrange-picked');
+  box.replaceChildren();
+  if (!id) {
+    const p = document.createElement('p');
+    p.className = 'sub';
+    p.textContent = 'Cliquez un bâtiment pour le prendre, puis cliquez l’endroit où le poser.';
+    box.append(p);
+    return;
+  }
+  const h = document.createElement('h3');
+  h.textContent = buildingName(id);
+  const hint = document.createElement('p');
+  hint.className = 'sub';
+  hint.textContent = arranger.carrying
+    ? 'Cliquez où le poser (vert : possible). Échap : annuler.'
+    : 'Cliquez ailleurs sur le bâtiment pour le reprendre.';
+  box.append(h, hint);
+  if (canRotate(id)) {
+    const rot = document.createElement('button');
+    rot.type = 'button';
+    rot.className = 'btn';
+    rot.textContent = '↻ Tourner la porte (R)';
+    rot.addEventListener('click', () => {
+      if (!arranger.rotate()) toast('La porte ne peut pas donner de ce côté ici.', 3000);
+      renderArrange();
+    });
+    box.append(rot);
+  }
+  if (!id.startsWith('house:')) return;
+  const n = Number(id.split(':')[1]);
+  const room = interiors[n];
+  const t = document.createElement('h4');
+  t.textContent = 'Habitants';
+  const list = document.createElement('ul');
+  list.className = 'arrange-agents';
+  if (!villagers.length) {
+    const li = document.createElement('li');
+    li.className = 'sub';
+    li.textContent = 'Les agents apparaîtront une fois connecté.';
+    list.append(li);
+  }
+  for (const v of [...villagers].sort((a, b) => a.agent.name.localeCompare(b.agent.name, 'fr'))) {
+    const li = document.createElement('li');
+    const label = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = v.home === room;
+    // Un agent habite toujours quelque part : on le déménage en le cochant dans une autre maison.
+    cb.disabled = cb.checked;
+    cb.title = cb.checked ? 'Pour le déménager, cochez-le dans une autre maison.' : '';
+    cb.addEventListener('change', () => {
+      v.home = room;
+      arrangement.residents[v.agent.id] = n;
+      saveArrangement(arrangement);
+      renderArrange();
+    });
+    const name = document.createElement('span');
+    name.textContent = v.agent.name;
+    label.append(cb, name);
+    if (v.home !== room) {
+      const where = document.createElement('small');
+      where.textContent = ` · ${buildingName(village.idOf(v.home.house)!)}`;
+      label.append(where);
+    }
+    li.append(label);
+    list.append(li);
+  }
+  box.append(t, list);
+}
+
+$('arrange-btn').addEventListener('click', () => ($('arrange').hidden ? openArrange() : closeArrange()));
+$('arrange-close').addEventListener('click', () => closeArrange());
+$('arrange-done').addEventListener('click', () => closeArrange());
+$('arrange-reset').addEventListener('click', () => {
+  if (!confirm('Remettre les bâtiments à leur place d’origine et la répartition des habitants par défaut ?')) return;
+  arrangement.residents = {};
+  villagers.forEach((v, i) => (v.home = homeOf(v.agent.id, i)));
+  arranger.reset();
+});
+
 // ---------------------------------------------------------------- Maisons : entrer, sortir
 function residents(home: Room) {
   return villagers.filter((v) => v.home === home).map((v) => v.agent.name);
@@ -485,6 +648,20 @@ addEventListener('keydown', (e) => {
   if (!playing) return;
   const t = e.target as HTMLElement;
   if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT') return;
+  if (arranger.active) {
+    if (e.code in MOVE) {
+      keys.add(e.code);
+      e.preventDefault();
+    } else if (e.code === 'KeyR') {
+      if (arranger.picked && !arranger.rotate()) toast('La porte ne peut pas donner de ce côté ici.', 3000);
+      renderArrange();
+    } else if (e.key === 'Escape') {
+      if (arranger.carrying || arranger.picked) arranger.drop();
+      else closeArrange();
+      renderArrange();
+    }
+    return;
+  }
   if (e.code in MOVE) {
     keys.add(e.code);
     player.path = [];
@@ -522,6 +699,13 @@ function villagerAt(cx: number, cy: number) {
 
 canvas.addEventListener('pointermove', (e) => {
   if (!playing) return;
+  if (arranger.active) {
+    if (arranger.panMove(e.clientX, e.clientY, renderer.scale)) return;
+    const [wx, wy] = renderer.screenToWorld(e.clientX, e.clientY);
+    arranger.hoverTile = [Math.floor(wx), Math.floor(wy)];
+    canvas.style.cursor = arranger.carrying ? 'grabbing' : arranger.buildingAt(wx, wy) ? 'grab' : 'move';
+    return;
+  }
   hover = villagerAt(e.clientX, e.clientY);
   hoverStation = hover ? undefined : stationAt(e.clientX, e.clientY);
   hoverMailbox = !hover && mailboxAt(e.clientX, e.clientY);
@@ -529,6 +713,20 @@ canvas.addEventListener('pointermove', (e) => {
 });
 canvas.addEventListener('pointerdown', (e) => {
   if (!playing) return;
+  if (arranger.active) {
+    // Sur un bâtiment (ou en en portant un) : clic. Ailleurs : on fait glisser la vue.
+    const [wx, wy] = renderer.screenToWorld(e.clientX, e.clientY);
+    if (arranger.carrying || arranger.buildingAt(wx, wy)) {
+      arranger.hoverTile = [Math.floor(wx), Math.floor(wy)];
+      if (arranger.carrying && !arranger.ghost()?.ok) toast('Pas ici : il faut de l’herbe libre (ni route, ni eau, ni autre bâtiment) et une porte qu’un chemin peut rejoindre.', 4000);
+      arranger.click(wx, wy);
+      renderArrange();
+    } else {
+      arranger.panStart(e.clientX, e.clientY);
+      canvas.setPointerCapture(e.pointerId);
+    }
+    return;
+  }
   $('roster').hidden = true;
   (document.activeElement as HTMLElement | null)?.blur?.();
   const v = villagerAt(e.clientX, e.clientY);
@@ -585,6 +783,15 @@ function walkNear(v: Villager) {
   const options = [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, -1]];
   for (const [dx, dy] of options) if (player.goTo(player.where, tx + dx, ty + dy)) return;
 }
+
+canvas.addEventListener('pointerup', () => {
+  if (!arranger.active) return;
+  // Simple clic dans le vide : on relâche la sélection.
+  if (arranger.panEnd() === 'click' && arranger.picked) {
+    arranger.picked = undefined;
+    renderArrange();
+  }
+});
 
 addEventListener(
   'wheel',
@@ -789,7 +996,16 @@ function frame(now: number) {
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
   const t = now / 1000;
-  if (playing) {
+  if (playing && arranger.active) {
+    let vx = 0, vy = 0;
+    for (const k of keys) {
+      const m = MOVE[k];
+      if (m) [vx, vy] = [vx + m[0], vy + m[1]];
+    }
+    if (vx || vy) arranger.nudge(vx / Math.hypot(vx, vy), vy / Math.hypot(vx, vy), dt);
+    for (const v of villagers) v.update(dt, t, player);
+    showPrompt(null);
+  } else if (playing) {
     updatePlayer(dt);
     for (const v of villagers) v.update(dt, t, player);
     // L'agent en discussion reste tourné vers vous tant que vous êtes près de lui.
@@ -821,7 +1037,31 @@ function frame(now: number) {
     }
   }
   const mail = { obj: village.mailbox, count: inboxTodo, focus: hoverMailbox || (!target && nearMailbox()) };
-  renderer.render({ map: player.where, player, villagers, target, hover, station: (hoverStation ?? station)?.obj, mail, time: t, night: nightFactor() }, dt);
+  const edit = arranger.active && player.where === village;
+  const picked = edit && arranger.picked && !arranger.carrying ? village.buildings.get(arranger.picked) : undefined;
+  renderer.render(
+    {
+      map: player.where,
+      player,
+      villagers,
+      target: edit ? undefined : target,
+      hover: edit ? undefined : hover,
+      station: edit ? undefined : (hoverStation ?? station)?.obj,
+      mail,
+      time: t,
+      night: nightFactor(),
+      ...(edit
+        ? {
+            focus: arranger.focus,
+            ghost: arranger.ghost(),
+            picked,
+            lifted: arranger.carrying && arranger.picked ? village.buildings.get(arranger.picked) : undefined,
+            labels: arrangeLabels(),
+          }
+        : {}),
+    },
+    dt,
+  );
   requestAnimationFrame(frame);
 }
 
@@ -847,4 +1087,4 @@ async function boot() {
 requestAnimationFrame(frame);
 void boot();
 
-Object.assign(window, { world: { village, interiors, get halls() { return halls; }, get resources() { return resources; }, player, get villagers() { return villagers; }, renderer, goInside, goOutside } });
+Object.assign(window, { world: { village, arranger, interiors, get halls() { return halls; }, get resources() { return resources; }, player, get villagers() { return villagers; }, renderer, goInside, goOutside } });
