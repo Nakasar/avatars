@@ -1,4 +1,4 @@
-import { Ground, InteriorMap, project, unproject, type TileMap, type WorldObject } from './map';
+import { Ground, HallMap, Room, project, unproject, type TileMap, type WorldObject } from './map';
 import { canvas as makeCanvas, ellipse, type Ctx } from './pixel';
 import { bakeGround, drawWater, objectSprite, setWallTone } from './sprites';
 import type { Villager, Walker } from './entities';
@@ -24,6 +24,8 @@ export interface Scene {
   target?: Villager;
   /** Villageois survolé à la souris. */
   hover?: Villager;
+  /** Poste de ressource à portée (forge, bibliothèque) ou survolé. */
+  station?: WorldObject;
   time: number;
   /** 0 : plein jour, 1 : pleine nuit. */
   night: number;
@@ -65,7 +67,7 @@ export class Renderer {
   setMap(map: TileMap) {
     if (map === this.map) return;
     this.map = map;
-    if (map instanceof InteriorMap) setWallTone(map.house.variant);
+    if (map instanceof Room) setWallTone(map.house.kind === 'forge' ? 8 : map.house.kind === 'library' ? 9 : map.house.variant);
     let b = this.baked.get(map);
     if (!b) {
       const water: Array<[number, number]> = [];
@@ -188,7 +190,7 @@ export class Renderer {
           [lx, ly] = this.wp(o.x + 0.5, o.y + 0.5);
           ly -= 18;
           r = 34;
-        } else if (o.kind === 'house') {
+        } else if (o.kind === 'house' || o.kind === 'forge' || o.kind === 'library') {
           [lx, ly] = this.wp(o.x + 2, o.y + 3.6);
           ly -= 4;
           r = 40;
@@ -217,6 +219,37 @@ export class Renderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     ctx.lineJoin = 'round';
+    // Noms des ressources au-dessus de leur poste.
+    if (s.map instanceof HallMap) {
+      for (const { obj } of s.map.stations) {
+        const d = Math.hypot(obj.x + 0.5 - s.player.x, obj.y + 0.5 - s.player.y);
+        const focus = obj === s.station;
+        const [x, y] = this.worldToScreen(obj.x + 0.5, obj.y + 0.5);
+        const top = y - 23 * this.scale;
+        ctx.globalAlpha = focus ? 1 : Math.max(0.6, Math.min(1, (6 - d) / 3));
+        ctx.font = `700 ${focus ? 13 : 11}px ui-rounded, system-ui, sans-serif`;
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(30, 20, 12, 0.85)';
+        ctx.fillStyle = focus ? '#ffe9a8' : '#f3e6c4';
+        const name = obj.label && obj.label.length > 22 && !focus ? `${obj.label.slice(0, 21)}…` : obj.label ?? '';
+        ctx.strokeText(name, x, top);
+        ctx.fillText(name, x, top);
+        if (focus) {
+          const a = Math.floor(s.time * 3) % 2;
+          ctx.fillStyle = '#ffe36b';
+          ctx.strokeStyle = '#3a2a1c';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x - 6, top - 22 - a * 2);
+          ctx.lineTo(x + 6, top - 22 - a * 2);
+          ctx.lineTo(x, top - 15 - a * 2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
     for (const v of s.villagers) {
       if (v.where !== s.map) continue;
       const d = Math.hypot(v.x - s.player.x, v.y - s.player.y);

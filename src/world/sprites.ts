@@ -169,6 +169,10 @@ export function objectSprite(o: WorldObject, map: TileMap): Sprite {
     case 'bush': s = bush(o.variant); break;
     case 'rock': s = rock(o.variant); break;
     case 'house': s = house(o.variant, o.door ?? 'y'); break;
+    case 'forge': s = house(o.variant, o.door ?? 'x', 'forge'); break;
+    case 'library': s = house(o.variant, o.door ?? 'y', 'library'); break;
+    case 'workbench': s = workbench(o.variant); break;
+    case 'lectern': s = lectern(o.variant); break;
     case 'well': s = well(); break;
     case 'stall': s = stall(o.variant); break;
     case 'lamp': s = lamp(); break;
@@ -269,14 +273,15 @@ function proj(ox: number, oy: number) {
 const WALLS = ['#eadcbc', '#c49567', '#e3d2ad', '#b4875b', '#efe3c8', '#c9a073', '#e6d6b2', '#a97d52'];
 const ROOFS = ['#b8473a', '#3f6fa8', '#5b8c3a', '#8a4f8f', '#c77a2e', '#4f7a7a', '#a8473f', '#556fb0'];
 
-function house(variant: number, door: 'x' | 'y'): Sprite {
+function house(variant: number, door: 'x' | 'y', style: 'house' | 'forge' | 'library' = 'house'): Sprite {
   const Hh = 26, Rr = 22;
   const ox = 56, oy = Hh + Rr + 14;
   const make = (night: boolean) => {
     const [c, ctx] = canvas(112, oy + 52);
     const P = proj(ox, oy);
-    const wall = WALLS[variant % WALLS.length], roof = ROOFS[variant % ROOFS.length];
-    const timber = variant % 2 === 0;
+    const wall = style === 'forge' ? '#9a9184' : style === 'library' ? '#e9e0c8' : WALLS[variant % WALLS.length];
+    const roof = style === 'forge' ? '#4d4844' : style === 'library' ? '#3f5f8a' : ROOFS[variant % ROOFS.length];
+    const timber = style === 'house' && variant % 2 === 0;
     const wallR = shade(wall, -0.2);
     // Ombre portée.
     ctx.globalAlpha = 0.22;
@@ -297,6 +302,24 @@ function house(variant: number, door: 'x' | 'y'): Sprite {
       line(ctx, ...P(0, 3, Hh - 1), ...P(3, 3, Hh - 1), beam);
       line(ctx, ...P(3, 0, Hh - 1), ...P(3, 3, Hh - 1), shade(beam, -0.2));
       line(ctx, ...P(0, 3, 14), ...P(3, 3, 14), beam);
+    } else if (style === 'forge') {
+      // Moellons.
+      for (let z = 8, r = 0; z < Hh; z += 5, r++) {
+        line(ctx, ...P(0, 3, z), ...P(3, 3, z), shade(wall, -0.14));
+        line(ctx, ...P(3, 0, z), ...P(3, 3, z), shade(wallR, -0.14));
+        for (let t = (r % 2) * 0.25 + 0.2; t < 3; t += 0.5) {
+          line(ctx, ...P(t, 3, z), ...P(t, 3, Math.min(Hh, z + 5)), shade(wall, -0.14));
+          line(ctx, ...P(3, t, z), ...P(3, t, Math.min(Hh, z + 5)), shade(wallR, -0.14));
+        }
+      }
+    } else if (style === 'library') {
+      // Pilastres et corniche.
+      for (const t of [0.1, 2.9]) {
+        fillPoly(ctx, [P(t - 0.1, 3, 4), P(t + 0.1, 3, 4), P(t + 0.1, 3, Hh), P(t - 0.1, 3, Hh)], shade(wall, 0.08));
+        fillPoly(ctx, [P(3, t - 0.1, 4), P(3, t + 0.1, 4), P(3, t + 0.1, Hh), P(3, t - 0.1, Hh)], shade(wallR, 0.08));
+      }
+      line(ctx, ...P(0, 3, Hh - 2), ...P(3, 3, Hh - 2), shade(wall, -0.25));
+      line(ctx, ...P(3, 0, Hh - 2), ...P(3, 3, Hh - 2), shade(wallR, -0.25));
     } else {
       // Planches.
       for (let z = 8; z < Hh; z += 4) {
@@ -333,14 +356,39 @@ function house(variant: number, door: 'x' | 'y'): Sprite {
       win('y', 0.6, 1.2);
       win('y', 1.8, 2.4);
     }
+    if (style !== 'house') {
+      // Enseigne suspendue près de la porte : une enclume, ou un livre ouvert.
+      const Q = (t: number, z: number) => (door === 'y' ? P(t, 3, z) : P(3, t, z));
+      const [ex, ey] = Q(2.35, 21);
+      line(ctx, ...Q(2.0, 22), ...Q(2.7, 22), '#3a2a1c');
+      px(ctx, ex - 7, ey - 1, '#3a2a1c', 1, 3);
+      px(ctx, ex + 6, ey - 1, '#3a2a1c', 1, 3);
+      px(ctx, ex - 8, ey + 2, '#c9a46b', 16, 10);
+      px(ctx, ex - 8, ey + 11, '#8a6a3e', 16, 1);
+      if (style === 'forge') {
+        px(ctx, ex - 5, ey + 4, '#3b3b44', 10, 2);
+        px(ctx, ex - 2, ey + 6, '#3b3b44', 4, 2);
+        px(ctx, ex - 4, ey + 8, '#3b3b44', 8, 2);
+        px(ctx, ex - 6, ey + 4, '#3b3b44', 1, 1);
+      } else {
+        px(ctx, ex - 6, ey + 4, '#f3ead5', 6, 6);
+        px(ctx, ex, ey + 4, '#f3ead5', 6, 6);
+        px(ctx, ex - 1, ey + 4, '#8a4f2a', 1, 7);
+        for (const k of [5, 7]) {
+          px(ctx, ex - 5, ey + k, '#9a8f80', 4, 1);
+          px(ctx, ex + 1, ey + k, '#9a8f80', 4, 1);
+        }
+      }
+    }
     // Toit à deux pans, faîtage parallèle à l'axe x.
     const e = 0.25, zr = Hh + Rr, ze = Hh - 3;
     fillPoly(ctx, [P(-e, -e, ze), P(3 + e, -e, ze), P(3 + e, 1.5, zr), P(-e, 1.5, zr)], shade(roof, -0.3));
     // Cheminée.
     const ch = (x: number, y: number, z: number) => P(x, y, z);
-    fillPoly(ctx, [ch(2.2, 1.0, Hh + 8), ch(2.6, 1.0, Hh + 8), ch(2.6, 1.0, zr + 9), ch(2.2, 1.0, zr + 9)], '#9a8f80');
-    fillPoly(ctx, [ch(2.6, 0.6, Hh + 8), ch(2.6, 1.0, Hh + 8), ch(2.6, 1.0, zr + 9), ch(2.6, 0.6, zr + 9)], '#7a7064');
-    fillPoly(ctx, [ch(2.2, 0.6, zr + 9), ch(2.6, 0.6, zr + 9), ch(2.6, 1.0, zr + 9), ch(2.2, 1.0, zr + 9)], '#5a5248');
+    const cw = style === 'forge' ? 0.7 : 0.4, ct = style === 'forge' ? 14 : 9;
+    fillPoly(ctx, [ch(2.2, 1.0, Hh + 8), ch(2.2 + cw, 1.0, Hh + 8), ch(2.2 + cw, 1.0, zr + ct), ch(2.2, 1.0, zr + ct)], '#9a8f80');
+    fillPoly(ctx, [ch(2.2 + cw, 1 - cw, Hh + 8), ch(2.2 + cw, 1.0, Hh + 8), ch(2.2 + cw, 1.0, zr + ct), ch(2.2 + cw, 1 - cw, zr + ct)], '#7a7064');
+    fillPoly(ctx, [ch(2.2, 1 - cw, zr + ct), ch(2.2 + cw, 1 - cw, zr + ct), ch(2.2 + cw, 1.0, zr + ct), ch(2.2, 1.0, zr + ct)], style === 'forge' ? '#e0582a' : '#5a5248');
     // Pan avant et tuiles.
     fillPoly(ctx, [P(-e, 3 + e, ze), P(3 + e, 3 + e, ze), P(3 + e, 1.5, zr), P(-e, 1.5, zr)], roof);
     for (let k = 1; k < 6; k++) {
@@ -505,7 +553,8 @@ function cube(ctx: Ctx, P: (x: number, y: number, z?: number) => Pt, x0: number,
   fillPoly(ctx, [P(x0, y0, z1), P(x1, y0, z1), P(x1, y1, z1), P(x0, y1, z1)], shade(c, 0.1));
 }
 
-const WALLPAPERS = ['#e8d6b0', '#c9d8c0', '#d8c4d8', '#c6d3e3', '#ead2b8', '#d6dcc0', '#e3c9b8', '#cbd0e6'];
+// Les huit premières : les maisons ; puis la pierre de la forge et le lambris clair de la bibliothèque.
+const WALLPAPERS = ['#e8d6b0', '#c9d8c0', '#d8c4d8', '#c6d3e3', '#ead2b8', '#d6dcc0', '#e3c9b8', '#cbd0e6', '#a59d8f', '#e6dcc2'];
 const WALL_H = 46;
 
 function wall(side: 'x' | 'y', variant: number): Sprite {
@@ -659,6 +708,49 @@ function plant(variant: number): Sprite {
   disc(ctx, cx - 1, base - 18, 3, g[1]);
   outline(c, '#2b1d16');
   return { img: c, ax: cx, ay: base - TH / 2 };
+}
+
+// ------------------------------------------------------------------ Ressources
+
+/** Couleur d'un outil selon sa nature (MCP, OpenAPI, autre). */
+const TOOL_TINTS = ['#4f8fc0', '#5b9a4a', '#b07d45', '#8a4f8f', '#c77a2e'];
+
+/** Établi de la forge : un outil posé dessus, teinté selon sa nature. */
+function workbench(variant: number): Sprite {
+  const ox = 16, oy = 30;
+  const [c, ctx] = canvas(34, oy + 20);
+  const P = proj(ox, oy);
+  for (const [x, y] of [[0.12, 0.12], [0.88, 0.12], [0.12, 0.88], [0.88, 0.88]] as const) line(ctx, ...P(x, y, 0), ...P(x, y, 11), '#5a371f');
+  cube(ctx, P, 0.06, 0.06, 0.94, 0.94, 11, 15, '#8a5a36');
+  const tint = TOOL_TINTS[variant % TOOL_TINTS.length];
+  // Une boîte à outils, et un marteau.
+  cube(ctx, P, 0.25, 0.3, 0.7, 0.62, 15, 21, tint);
+  line(ctx, ...P(0.35, 0.46, 23), ...P(0.6, 0.46, 23), '#3b3b44');
+  line(ctx, ...P(0.35, 0.46, 21), ...P(0.35, 0.46, 23), '#3b3b44');
+  line(ctx, ...P(0.6, 0.46, 21), ...P(0.6, 0.46, 23), '#3b3b44');
+  line(ctx, ...P(0.2, 0.78, 16), ...P(0.75, 0.78, 16), '#b07d45');
+  cube(ctx, P, 0.66, 0.7, 0.82, 0.86, 15, 18, '#6f6f78');
+  outline(c, '#2b1d16');
+  return { img: c, ax: ox, ay: oy };
+}
+
+/** Pupitre de la bibliothèque : un grand livre ouvert, à la reliure colorée. */
+function lectern(variant: number): Sprite {
+  const ox = 16, oy = 30;
+  const [c, ctx] = canvas(34, oy + 20);
+  const P = proj(ox, oy);
+  cube(ctx, P, 0.35, 0.35, 0.65, 0.65, 0, 3, '#5a371f');
+  cube(ctx, P, 0.44, 0.44, 0.56, 0.56, 3, 15, '#7a4e2d');
+  const cover = ['#a8473f', '#3f6fa8', '#5b8c3a', '#8a4f8f', '#d9a441', '#4f7a7a'][variant % 6];
+  fillPoly(ctx, [P(0.12, 0.2, 14), P(0.88, 0.2, 14), P(0.88, 0.8, 20), P(0.12, 0.8, 20)], cover);
+  fillPoly(ctx, [P(0.17, 0.25, 15), P(0.49, 0.25, 15), P(0.49, 0.75, 20), P(0.17, 0.75, 20)], '#f3ead5');
+  fillPoly(ctx, [P(0.51, 0.25, 15), P(0.83, 0.25, 15), P(0.83, 0.75, 20), P(0.51, 0.75, 20)], '#e9dfc6');
+  for (const t of [0.4, 0.55]) {
+    line(ctx, ...P(0.22, t, 15 + t * 6), ...P(0.44, t, 15 + t * 6), '#9a8f80');
+    line(ctx, ...P(0.56, t, 15 + t * 6), ...P(0.78, t, 15 + t * 6), '#9a8f80');
+  }
+  outline(c, '#2b1d16');
+  return { img: c, ax: ox, ay: oy };
 }
 
 // ------------------------------------------------------------------ Personnages

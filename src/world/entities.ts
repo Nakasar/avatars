@@ -1,4 +1,4 @@
-import { ACTIVITY_LABEL, INDOOR, OUTDOOR, type Activity, type InteriorMap, type Spot, type TileMap, type VillageMap } from './map';
+import { ACTIVITY_LABEL, HallMap, INDOOR, OUTDOOR, Room, type Activity, type InteriorMap, type Spot, type TileMap, type VillageMap } from './map';
 import { findPath } from './path';
 import { hash, rng } from './pixel';
 import { charSheet, lookFromId, type CharSheet, type Facing, type Look } from './sprites';
@@ -85,6 +85,15 @@ export interface AgentInfo {
   role?: string;
   picture?: string;
   organisationId?: string;
+  /** Bases de connaissance de l'agent (fiche Breign). */
+  kbIds?: string[];
+}
+
+/** Une ressource dont l'agent se sert : il va régulièrement à son poste. */
+export interface Visit {
+  hall: HallMap;
+  ref: string;
+  name: string;
 }
 
 /** État des conversations de l'utilisateur avec l'agent (aperçu du chat Breign). */
@@ -116,6 +125,10 @@ export class Villager extends Walker {
   status: AgentStatus = { unread: 0, generating: false, pending: 0 };
   /** Rappelé auprès du joueur depuis la liste des agents. */
   onArrive?: () => void;
+  /** Outils et bases de connaissance qu'il utilise. */
+  visits: Visit[] = [];
+  /** La ressource qu'il est parti utiliser. */
+  goal?: Visit;
 
   constructor(readonly agent: AgentInfo, readonly village: VillageMap, readonly home: InteriorMap) {
     super(lookFromId(agent.id), home.house.doorTile[0] + 0.5, home.house.doorTile[1] + 0.5, village);
@@ -137,18 +150,26 @@ export class Villager extends Walker {
     if (this.state === 'talk') return 'discute avec vous';
     if (this.state === 'summoned') return 'vient vous voir';
     if (this.where === this.home && this.state === 'idle') return 'est chez soi';
+    const g = this.goal, forge = g?.hall.house.kind === 'forge';
+    if (g && this.activity === 'visit') return forge ? 'part à la forge' : 'part à la bibliothèque';
+    if (g && this.activity === 'work') return forge ? `utilise « ${g.name} »` : `consulte « ${g.name} »`;
+    if (this.where instanceof HallMap) return forge ? 'est à la forge' : 'est à la bibliothèque';
     return ACTIVITY_LABEL[this.activity];
   }
 
   /** Où le trouver, pour la liste des agents. */
   get place() {
-    return this.where === this.home ? 'chez soi' : 'au village';
+    if (this.where === this.home) return 'chez soi';
+    if (this.where instanceof HallMap) return this.where.house.kind === 'forge' ? 'à la forge' : 'à la bibliothèque';
+    return 'au village';
   }
 
   private pickActivity(): Activity {
+    if (this.where instanceof HallMap) return 'leave';
     if (this.where === this.home && this.indoorLeft <= 0) return 'leave';
     const pool = this.where === this.home ? INDOOR : OUTDOOR;
     const list = this.weights.filter(([a]) => pool.includes(a));
+    if (this.where === this.village && this.visits.length) list.push(['visit', 3 + this.visits.length * 0.5]);
     const total = list.reduce((s, [, w]) => s + w, 0);
     let r = this.R() * total;
     for (const [a, w] of list) if ((r -= w) <= 0) return a;
@@ -157,6 +178,11 @@ export class Villager extends Walker {
 
   private pickSpot(a: Activity): Spot | undefined {
     if (a === 'home') return { x: this.home.house.doorTile[0], y: this.home.house.doorTile[1] };
+    if (a === 'visit') {
+      this.goal = this.visits[Math.floor(this.R() * this.visits.length)];
+      const [x, y] = this.goal.hall.house.doorTile;
+      return { x, y };
+    }
     const list = this.where.spots[a];
     return list?.length ? list[Math.floor(this.R() * list.length)] : undefined;
   }
@@ -171,9 +197,29 @@ export class Villager extends Walker {
     this.path = [];
   }
 
-  private exit() {
+  /** Entre dans la forge ou la bibliothèque, et va au poste de la ressource. */
+  private enterHall(g: Visit) {
+    this.where = g.hall;
+    [this.x, this.y] = g.hall.spawn;
+    this.facing = 'up';
+    this.state = 'idle';
+    this.timer = 0.4;
+    this.path = [];
+    const st = g.hall.station(g.ref);
+    if (st && this.goTo(g.hall, st.spot.x, st.spot.y)) {
+      this.activity = 'work';
+      this.spot = st.spot;
+      this.state = 'walk';
+    }
+  }
+
+  /** Sort dans le village, devant la porte du bâtiment où il était. */
+  exit() {
+    const door = this.where instanceof Room ? this.where.house.doorTile : this.home.house.doorTile;
+    this.goal = undefined;
     this.where = this.village;
-    [this.x, this.y] = [this.home.house.doorTile[0] + 0.5, this.home.house.doorTile[1] + 0.5];
+    [this.x, this.y] = [door[0] + 0.5, door[1] + 0.5];
+    this.activity = 'stroll';
     this.facing = 'down';
     this.state = 'idle';
     this.timer = 0.6;
@@ -205,7 +251,8 @@ export class Villager extends Walker {
   summon(map: TileMap, px: number, py: number, onArrive?: () => void) {
     if (this.where !== map) {
       this.where = map;
-      const entry = map === this.village ? [this.home.house.doorTile[0] + 0.5, this.home.house.doorTile[1] + 0.5] : map.spawn;
+      const door = this.where instanceof Room ? this.where.house.doorTile : this.home.house.doorTile;
+      const entry = map === this.village ? [door[0] + 0.5, door[1] + 0.5] : map.spawn;
       [this.x, this.y] = entry;
       this.path = [];
     }
@@ -263,9 +310,10 @@ export class Villager extends Walker {
           this.moving = false;
           if (this.activity === 'home') return this.enter();
           if (this.activity === 'leave') return this.exit();
+          if (this.activity === 'visit' && this.goal) return this.enterHall(this.goal);
           if (this.where === this.home) this.indoorLeft--;
           this.state = 'busy';
-          this.timer = 6 + this.R() * 14;
+          this.timer = this.activity === 'work' ? 10 + this.R() * 14 : 6 + this.R() * 14;
           if (this.spot?.face) this.faceTowards(this.spot.face[0], this.spot.face[1]);
           const e = EMOTES[this.activity];
           if (e && this.R() < 0.25) this.say(e[Math.floor(this.R() * e.length)], 3, now);
@@ -304,6 +352,7 @@ const EMOTES: Partial<Record<Activity, string[]>> = {
   orchard: ['🍎'],
   stroll: ['♪', '☀'],
   desk: ['💻', '📝'],
+  work: ['🔨', '📖', '💡'],
   books: ['📚'],
   coffee: ['☕'],
   hearth: ['🔥'],

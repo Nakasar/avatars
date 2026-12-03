@@ -1,5 +1,6 @@
 import type { ChatSessionSummaryUio } from '@breign/client';
 import type { AgentInfo, Villager } from './entities';
+import type { OrgResources } from './resources';
 
 /**
  * Mode démo : quelques villageois fictifs, pour visiter le village sans compte Breign.
@@ -50,3 +51,33 @@ export async function demoReply(v: Villager, _text: string, update: (t: string) 
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Outils et bases de connaissance fictifs, pour montrer la forge et la bibliothèque. */
+export const DEMO_RESOURCES: OrgResources = {
+  tools: [
+    { kind: 'tool', id: 'demo-tool-agenda', name: 'Agenda du village', type: 'mcp', description: 'Calendrier partagé (démo) : rendez-vous, marchés, fêtes.', isSetup: true, agents: ['demo-mira', 'demo-tao', 'demo-ines'] },
+    { kind: 'tool', id: 'demo-tool-meteo', name: 'Météo', type: 'openapi', description: 'Prévisions du jour (démo).', isSetup: true, agents: ['demo-bastien', 'demo-lou'] },
+    { kind: 'tool', id: 'demo-tool-courrier', name: 'Courrier', type: 'mcp', description: 'Envoi et suivi des lettres (démo).', isSetup: false, agents: ['demo-tao'] },
+    { kind: 'tool', id: 'demo-tool-caisse', name: 'Caisse du marché', type: 'openapi', description: 'Ventes et stocks des étals (démo).', isSetup: true, agents: ['demo-ines', 'demo-mira'] },
+    { kind: 'tool', id: 'demo-tool-registre', name: 'Registre', type: 'mcp', description: 'Archives de la mairie (démo).', isSetup: true, agents: ['demo-octave'] },
+    { kind: 'tool', id: 'demo-tool-carte', name: 'Carte des environs', type: 'native', description: 'Chemins et lieux-dits (démo).', isSetup: true, agents: [] },
+  ],
+  kbs: [
+    { kind: 'kb', id: 'demo-kb-recettes', name: 'Recettes de la boulangerie', createdAt: '2026-10-02T09:00:00Z', agents: ['demo-mira'] },
+    { kind: 'kb', id: 'demo-kb-potager', name: 'Almanach du potager', createdAt: '2026-09-12T09:00:00Z', agents: ['demo-bastien', 'demo-ines'] },
+    { kind: 'kb', id: 'demo-kb-archives', name: 'Archives du village', createdAt: '2026-06-20T09:00:00Z', agents: ['demo-octave', 'demo-tao', 'demo-lou'] },
+  ],
+};
+
+export const DEMO_FILES: Record<string, Array<{ name: string; ext: string; size: number; status: string }>> = {
+  'demo-kb-recettes': [
+    { name: 'Pain de campagne', ext: 'md', size: 4200, status: 'INDEXED' },
+    { name: 'Brioche du dimanche', ext: 'pdf', size: 182000, status: 'INDEXED' },
+  ],
+  'demo-kb-potager': [
+    { name: 'Calendrier des semis', ext: 'xlsx', size: 38000, status: 'INDEXED' },
+    { name: 'Rotation des cultures', ext: 'md', size: 6100, status: 'INDEXED' },
+    { name: 'Nuisibles et remèdes', ext: 'pdf', size: 950000, status: 'PROCESSING' },
+  ],
+  'demo-kb-archives': [{ name: 'Chronique du village', ext: 'docx', size: 72000, status: 'INDEXED' }],
+};
