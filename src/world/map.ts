@@ -50,7 +50,12 @@ export type ObjectKind =
   | 'table'
   | 'plant'
   | 'hearth'
-  | 'counter';
+  | 'counter'
+  // Ressources de l'organisation : bâtiments et postes
+  | 'forge'
+  | 'library'
+  | 'workbench'
+  | 'lectern';
 
 export interface WorldObject {
   kind: ObjectKind;
@@ -65,10 +70,13 @@ export interface WorldObject {
   door?: 'x' | 'y';
   /** Mur d'intérieur : le long de l'axe x (fond droit) ou y (fond gauche). */
   side?: 'x' | 'y';
+  /** Poste d'une ressource : son identifiant et son nom affiché. */
+  ref?: string;
+  label?: string;
 }
 
 export interface House extends WorldObject {
-  kind: 'house';
+  kind: 'house' | 'forge' | 'library';
   /** Tuile devant la porte, où l'on entre et sort. */
   doorTile: [number, number];
 }
@@ -83,7 +91,9 @@ export interface Spot {
 export type Activity =
   | 'well' | 'market' | 'field' | 'pond' | 'plaza' | 'orchard' | 'home' | 'stroll'
   // Chez soi
-  | 'desk' | 'books' | 'coffee' | 'hearth' | 'leave';
+  | 'desk' | 'books' | 'coffee' | 'hearth' | 'leave'
+  // Aller utiliser un outil ou consulter une base de connaissance
+  | 'visit' | 'work';
 
 export const OUTDOOR: Activity[] = ['well', 'market', 'field', 'pond', 'plaza', 'orchard', 'home', 'stroll'];
 export const INDOOR: Activity[] = ['desk', 'books', 'coffee', 'hearth'];
@@ -102,6 +112,8 @@ export const ACTIVITY_LABEL: Record<Activity, string> = {
   coffee: 'se sert un café',
   hearth: 'se réchauffe au coin du feu',
   leave: 'sort de chez soi',
+  visit: 'part travailler',
+  work: 'travaille',
 };
 
 /** Carte en tuiles : le village, ou l'intérieur d'une maison. */
@@ -175,6 +187,8 @@ export class TileMap {
 
 export class VillageMap extends TileMap {
   readonly houses: House[] = [];
+  /** Bâtiments des ressources de l'organisation : la forge (outils), la bibliothèque (savoirs). */
+  readonly halls: House[] = [];
 
   constructor(seed = 7) {
     super(60, 60, Ground.Grass);
@@ -241,6 +255,13 @@ export class VillageMap extends TileMap {
       this.addHouse(hx, hy, 'x', door, v++);
       for (let x = door[0]; x < C - 1 && this.g(x, door[1]) === Ground.Grass; x++) this.setG(x, door[1], Ground.Path);
     }
+
+    // Forge et bibliothèque, au nord de la place, de part et d'autre de la route.
+    this.addHouse(25, 14, 'x', [28, 15], 0, 'forge');
+    this.setG(28, 15, Ground.Path);
+    this.addHouse(31, 13, 'y', [32, 16], 1, 'library');
+    this.setG(32, 16, Ground.Path);
+    this.setG(31, 16, Ground.Path);
 
     // Puits au centre de la place, étals du marché aux coins.
     this.put({ kind: 'well', x: 29, y: 29, w: 2, h: 2, blocking: true, variant: 0 });
@@ -319,21 +340,20 @@ export class VillageMap extends TileMap {
     return { kind: 'fence', x, y, w: 1, h: 1, blocking: true, variant: 0 };
   }
 
-  private addHouse(x: number, y: number, door: 'x' | 'y', doorTile: [number, number], variant: number) {
-    const h = this.put({ kind: 'house', x, y, w: 3, h: 3, blocking: true, variant, door }) as House;
+  private addHouse(x: number, y: number, door: 'x' | 'y', doorTile: [number, number], variant: number, kind: House['kind'] = 'house') {
+    const h = this.put({ kind, x, y, w: 3, h: 3, blocking: true, variant, door }) as House;
     h.doorTile = doorTile;
-    this.houses.push(h);
+    (kind === 'house' ? this.houses : this.halls).push(h);
     // Garde dégagée la case devant la porte.
     this.occupied.add(this.idx(...doorTile));
   }
 }
 
 /**
- * Intérieur d'une maison : une pièce vue en coupe (murs du fond seulement, comme une maison
- * de poupée), avec un bureau, une bibliothèque, un coin café, une cheminée et un lit.
- * On y entre par la porte de la maison ; le paillasson ramène dehors.
+ * Une pièce vue en coupe (murs du fond seulement, comme une maison de poupée). On y entre par la
+ * porte du bâtiment ; le paillasson, au milieu du bord avant, ramène dehors.
  */
-export class InteriorMap extends TileMap {
+export class Room extends TileMap {
   /** Paillasson : on y apparaît en entrant, on sort en y revenant. */
   readonly exit: [number, number];
 
@@ -342,19 +362,28 @@ export class InteriorMap extends TileMap {
     return y === this.exit[1] && Math.abs(x - this.exit[0]) <= 1;
   }
 
-  constructor(readonly house: House) {
-    super(9, 8, Ground.Floor);
+  constructor(readonly house: House, w: number, h: number, base = Ground.Floor, windows: number[] = [2, 6]) {
+    super(w, h, base);
     this.outside = '#1c140e';
     this.outdoor = false;
-    const v = house.variant;
-    this.exit = [4, this.h - 1];
+    this.exit = [Math.floor(w / 2), h - 1];
     this.spawn = [this.exit[0] + 0.5, this.exit[1] + 0.3];
     for (let x = this.exit[0] - 1; x <= this.exit[0] + 1; x++) this.setG(x, this.exit[1], Ground.Mat);
-    for (let y = 3; y <= 5; y++) for (let x = 3; x <= 5; x++) this.setG(x, y, Ground.Rug);
-    this.tint.fill(v % 4);
+    this.tint.fill(house.variant % 4);
     // Murs du fond : le long de x (fond droit) et de y (fond gauche).
-    for (let x = 0; x < this.w; x++) this.objects.push({ kind: 'wall', x, y: -0.25, w: 1, h: 0.25, blocking: false, variant: x === 2 || x === 6 ? 1 : x === 4 ? 2 : 0, side: 'x' });
-    for (let y = 0; y < this.h; y++) this.objects.push({ kind: 'wall', x: -0.25, y, w: 0.25, h: 1, blocking: false, variant: y === 2 ? 1 : 0, side: 'y' });
+    for (let x = 0; x < w; x++) this.objects.push({ kind: 'wall', x, y: -0.25, w: 1, h: 0.25, blocking: false, variant: windows.includes(x) ? 1 : x === this.exit[0] ? 2 : 0, side: 'x' });
+    for (let y = 0; y < h; y++) this.objects.push({ kind: 'wall', x: -0.25, y, w: 0.25, h: 1, blocking: false, variant: y === 2 ? 1 : 0, side: 'y' });
+  }
+}
+
+/**
+ * Intérieur d'une maison : un bureau, une bibliothèque, un coin café, une cheminée et un lit.
+ */
+export class InteriorMap extends Room {
+  constructor(house: House) {
+    super(house, 9, 8);
+    const v = house.variant;
+    for (let y = 3; y <= 5; y++) for (let x = 3; x <= 5; x++) this.setG(x, y, Ground.Rug);
     // Mobilier, contre les murs.
     this.put({ kind: 'shelf', x: 1, y: 0, w: 2, h: 1, blocking: true, variant: v });
     this.put({ kind: 'hearth', x: 4, y: 0, w: 2, h: 1, blocking: true, variant: v });
@@ -369,5 +398,49 @@ export class InteriorMap extends TileMap {
     this.spot('hearth', { x: 4, y: 1, face: [4.5, 0.5] }, { x: 5, y: 1, face: [5.5, 0.5] }, { x: 4, y: 3 }, { x: 5, y: 4 });
     this.spot('coffee', { x: 7, y: 1, face: [7.5, 0.5] }, { x: 8, y: 1, face: [8.5, 0.5] }, { x: 7, y: 3, face: [7.5, 4.5] }, { x: 6, y: 4, face: [7.5, 4.5] });
     this.spot('leave', { x: this.exit[0], y: this.exit[1] });
+  }
+}
+
+/** Une ressource posée dans un bâtiment : son poste, et la case d'où l'on s'en sert. */
+export interface Station {
+  ref: string;
+  obj: WorldObject;
+  spot: Spot;
+}
+
+/**
+ * Grande salle d'une ressource de l'organisation : la forge (un établi par outil) ou la
+ * bibliothèque (un pupitre par base de connaissance). Elle s'agrandit avec leur nombre.
+ */
+export class HallMap extends Room {
+  static readonly COLS = 5;
+  readonly stations: Station[] = [];
+
+  constructor(house: House, items: Array<{ id: string; name: string; variant?: number }>) {
+    const rows = Math.max(1, Math.ceil(items.length / HallMap.COLS));
+    const forge = house.kind === 'forge';
+    super(house, 11, Math.max(7, 2 * rows + 3), forge ? Ground.Plaza : Ground.Floor, forge ? [] : [3, 7]);
+    // Fond de salle : le foyer et ses râteliers, ou des rayonnages.
+    if (forge) {
+      this.put({ kind: 'counter', x: 0, y: 0, w: 2, h: 1, blocking: true, variant: 0 });
+      this.put({ kind: 'hearth', x: 4, y: 0, w: 2, h: 1, blocking: true, variant: 1 });
+      this.put({ kind: 'hearth', x: 6, y: 0, w: 2, h: 1, blocking: true, variant: 2 });
+      this.put({ kind: 'shelf', x: 9, y: 0, w: 2, h: 1, blocking: true, variant: 9 });
+    } else {
+      for (const x of [0, 2, 4, 6, 8]) this.put({ kind: 'shelf', x, y: 0, w: 2, h: 1, blocking: true, variant: x + 20 });
+      this.put({ kind: 'plant', x: 10, y: 0, w: 1, h: 1, blocking: true, variant: 1 });
+      for (let y = 1; y < this.h - 1; y++) this.setG(5, y, Ground.Rug);
+    }
+    this.put({ kind: 'plant', x: this.w - 1, y: this.h - 1, w: 1, h: 1, blocking: true, variant: 0 });
+    items.forEach((it, i) => {
+      const x = 1 + (i % HallMap.COLS) * 2, y = 2 + Math.floor(i / HallMap.COLS) * 2;
+      const obj = this.put({ kind: forge ? 'workbench' : 'lectern', x, y, w: 1, h: 1, blocking: true, variant: it.variant ?? 0, ref: it.id, label: it.name });
+      this.stations.push({ ref: it.id, obj, spot: { x, y: y + 1, face: [x + 0.5, y + 0.5] } });
+    });
+    this.spot('leave', { x: this.exit[0], y: this.exit[1] });
+  }
+
+  station(ref: string) {
+    return this.stations.find((s) => s.ref === ref);
   }
 }

@@ -52,6 +52,7 @@
     <header id="hud" class="hud" hidden>
       <div class="plate"><span class="flag">🏡</span> <span id="village-name">Village</span></div>
       <button type="button" id="roster-btn" class="chip">Agents <span id="roster-count"></span></button>
+      <button type="button" id="res-btn" class="chip" title="Où trouver les outils et les bases de connaissance">🔨📖 <span id="res-count">…</span></button>
       <span class="spacer"></span>
       <button type="button" id="help-btn" class="chip" aria-label="Aide">?</button>
       <a class="chip" href="/" title="Revenir à l’avatar">Avatar</a>
@@ -73,6 +74,7 @@
         <li><kbd>Z Q S D</kbd> / <kbd>W A S D</kbd> / flèches : marcher</li>
         <li>Clic ou toucher : aller à un endroit, ou parler à quelqu’un</li>
         <li><kbd>E</kbd> ou <kbd>Espace</kbd> : parler à l’agent tout proche, entrer dans une maison ou en sortir</li>
+        <li>Au nord de la place : la forge (un établi par outil) et la bibliothèque (un pupitre par base de connaissance). Approchez-vous d’un poste pour en ouvrir la fiche.</li>
         <li>Au-dessus des têtes : ✉ messages non lus, … réponse en cours, ❓ question qui vous attend</li>
         <li><kbd>Échap</kbd> : fermer la discussion ou un panneau</li>
         <li>Molette : zoom</li>
@@ -101,6 +103,19 @@
         <textarea id="chat-input" rows="2" autocomplete="off"></textarea>
         <button type="submit" class="btn primary">Envoyer</button>
       </form>
+    </aside>
+
+    <!-- Fiche d'un outil ou d'une base de connaissance (lecture seule) -->
+    <aside id="res" class="res" hidden aria-label="Ressource">
+      <header class="res-head">
+        <span id="res-icon" class="res-icon"></span>
+        <div class="who">
+          <h2 id="res-name"></h2>
+          <p id="res-kind"></p>
+        </div>
+        <button type="button" id="res-close" class="x" aria-label="Fermer la fiche">✕</button>
+      </header>
+      <div id="res-body" class="res-body"></div>
     </aside>
 
     <div id="toast" class="toast" role="alert" hidden></div>

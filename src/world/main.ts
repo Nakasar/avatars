@@ -3,10 +3,12 @@ import { BreignService, describeError } from '../breign/BreignService';
 import { breignConfig, CALLBACK_PATH, clearSession, isSignedIn, revokeLogin, sessionClientId, startLogin } from '../breign/oauth';
 import { loadSettings, saveSettings, type AppSettings } from '../settings';
 import { Chat } from './chat';
-import { DEMO_AGENTS } from './demo';
+import { DEMO_AGENTS, DEMO_RESOURCES } from './demo';
 import { Villager, Walker, type AgentInfo } from './entities';
-import { InteriorMap, VillageMap, type TileMap } from './map';
+import { HallMap, InteriorMap, Room, VillageMap, type Station, type TileMap } from './map';
 import { Renderer } from './render';
+import { loadResources, toolVariant, type OrgResources, type Resource } from './resources';
+import { ResourcePanel } from './respanel';
 import { charSheet, lookFromId } from './sprites';
 
 /**
@@ -21,6 +23,10 @@ let settings: AppSettings = loadSettings();
 const village = new VillageMap();
 /** Un intérieur par maison, sur sa propre carte. */
 const interiors = village.houses.map((h) => new InteriorMap(h));
+/** La forge et la bibliothèque : vides jusqu'au chargement des ressources de l'organisation. */
+let halls = village.halls.map((h) => new HallMap(h, []));
+let resources: OrgResources = { tools: [], kbs: [] };
+const rooms = (): Room[] => [...interiors, ...halls];
 const canvas = $<HTMLCanvasElement>('game');
 const renderer = new Renderer(canvas, village);
 const player = new Walker(lookFromId(`player:${settings.account?.userId ?? 'moi'}`), ...village.spawn, village);
@@ -34,7 +40,13 @@ let hover: Villager | undefined;
 /** Agent vers qui l'on marche pour lui parler (clic). */
 let walkingTo: Villager | undefined;
 /** Porte ou paillasson vers lequel on marche pour entrer ou sortir (clic). */
-let walkingToDoor: InteriorMap | 'exit' | undefined;
+let walkingToDoor: Room | 'exit' | undefined;
+/** Poste de ressource vers lequel on marche pour le consulter (clic). */
+let walkingToStation: Station | undefined;
+/** Poste à portée, et poste survolé. */
+let station: Station | undefined;
+let hoverStation: Station | undefined;
+let panel: ResourcePanel | undefined;
 let orgId: string | undefined;
 
 // ---------------------------------------------------------------- Écran d'accueil et connexion
@@ -120,7 +132,7 @@ async function enter() {
     const list = await breign.listAgents();
     const agents: AgentInfo[] = list
       .filter((a) => a.isActivated !== false)
-      .map((a) => ({ id: a.id, name: a.name || 'Agent', description: a.description, role: a.role, picture: a.profilePicture, organisationId: a.organisationId }));
+      .map((a) => ({ id: a.id, name: a.name || 'Agent', description: a.description, role: a.role, picture: a.profilePicture, organisationId: a.organisationId, kbIds: a.knowledgeBaseIds }));
     if (!agents.length) {
       status('Aucun agent dans cette organisation : le village est vide pour l’instant.');
       return;
@@ -150,6 +162,15 @@ function start(agents: AgentInfo[], name: string, s: AppSettings | null) {
   chat = new Chat(s);
   chat.onClose = (v) => v.endTalk();
   chat.onRead = () => void refreshOverview();
+  panel = new ResourcePanel(s, () => villagers);
+  panel.onAgent = (v) => summonAndTalk(v);
+  if (!s) applyResources(DEMO_RESOURCES);
+  else if (orgId) {
+    const kbs = new Map(agents.map((a) => [a.id, a.kbIds ?? []]));
+    loadResources(s, orgId, agents.map((a) => a.id), kbs)
+      .then(applyResources)
+      .catch((e) => console.warn('[world] ressources indisponibles', e));
+  }
   $('village-name').textContent = name;
   $('roster-count').textContent = `(${villagers.length})`;
   $('title').hidden = true;
@@ -194,31 +215,107 @@ function talkTo(v: Villager) {
   $('roster').hidden = true;
 }
 
+/** Ouvre la discussion et fait venir l'agent jusqu'à vous. */
+function summonAndTalk(v: Villager) {
+  $('roster').hidden = true;
+  talkTo(v);
+  if (v.where === player.where && Math.hypot(v.x - player.x, v.y - player.y) < 1.6) return;
+  // Il vient vous rejoindre pendant que la discussion est ouverte.
+  if (v.summon(player.where, player.x, player.y, () => chat?.villager === v && v.startTalk(player.x, player.y))) v.say('!', 2);
+  else toast(`${v.agent.name} ne trouve pas de chemin jusqu’à vous : la discussion reste ouverte.`);
+}
+
+// ---------------------------------------------------------------- Forge et bibliothèque
+/** Un poste par outil dans la forge, un pupitre par base de connaissance dans la bibliothèque. */
+function applyResources(res: OrgResources) {
+  resources = res;
+  const old = halls;
+  halls = village.halls.map((h) =>
+    h.kind === 'forge'
+      ? new HallMap(h, res.tools.map((t) => ({ id: t.id, name: t.name, variant: toolVariant(t.type) })))
+      : new HallMap(h, res.kbs.map((k, i) => ({ id: k.id, name: k.name, variant: i }))),
+  );
+  // Qui était dans l'ancienne salle se retrouve devant sa porte.
+  for (const v of villagers) if (old.includes(v.where as HallMap)) v.exit();
+  if (old.includes(player.where as HallMap)) {
+    const m = halls[old.indexOf(player.where as HallMap)];
+    setMap(m, m.spawn[0], m.spawn[1] - 0.6, 'up');
+  }
+  const [forge, library] = [halls.find((h) => h.house.kind === 'forge')!, halls.find((h) => h.house.kind === 'library')!];
+  for (const v of villagers) {
+    v.visits = [
+      ...res.tools.filter((t) => t.agents.includes(v.agent.id)).map((t) => ({ hall: forge, ref: t.id, name: t.name })),
+      ...res.kbs.filter((k) => k.agents.includes(v.agent.id)).map((k) => ({ hall: library, ref: k.id, name: k.name })),
+    ];
+  }
+  $('res-count').textContent = `${res.tools.length} outil${res.tools.length > 1 ? 's' : ''} · ${res.kbs.length} base${res.kbs.length > 1 ? 's' : ''}`;
+}
+
+function resourceOf(st: Station): Resource | undefined {
+  return [...resources.tools, ...resources.kbs].find((r) => r.id === st.ref);
+}
+
+function openStation(st: Station) {
+  const r = resourceOf(st);
+  if (!r || !panel) return;
+  walkingToStation = undefined;
+  player.path = [];
+  player.faceTowards(st.obj.x + 0.5, st.obj.y + 0.5);
+  panel.show(r);
+}
+
+/** Poste tout proche du joueur, dans la forge ou la bibliothèque. */
+function nearStation(): Station | undefined {
+  const m = player.where;
+  if (!(m instanceof HallMap)) return;
+  let best: Station | undefined, bestD = 1.25;
+  for (const st of m.stations) {
+    const d = Math.hypot(st.obj.x + 0.5 - player.x, st.obj.y + 0.5 - player.y);
+    if (d < bestD) [best, bestD] = [st, d];
+  }
+  return best;
+}
+
+function stationAt(cx: number, cy: number): Station | undefined {
+  const m = player.where;
+  if (!(m instanceof HallMap)) return;
+  const s = renderer.scale;
+  return m.stations.find((st) => {
+    const [x, y] = renderer.worldToScreen(st.obj.x + 0.5, st.obj.y + 0.5);
+    return cx > x - 12 * s && cx < x + 12 * s && cy > y - 24 * s && cy < y + 6 * s;
+  });
+}
+
+function hallLabel(h: HallMap) {
+  const n = h.stations.length;
+  return h.house.kind === 'forge' ? `Entrer dans la forge · ${n} outil${n > 1 ? 's' : ''}` : `Entrer dans la bibliothèque · ${n} base${n > 1 ? 's' : ''} de connaissance`;
+}
+
 // ---------------------------------------------------------------- Maisons : entrer, sortir
-function residents(home: InteriorMap) {
+function residents(home: Room) {
   return villagers.filter((v) => v.home === home).map((v) => v.agent.name);
 }
 
-/** Maison dont le joueur se tient devant la porte. */
-function doorHere(): InteriorMap | undefined {
+/** Bâtiment dont le joueur se tient devant la porte. */
+function doorHere(): Room | undefined {
   if (player.where !== village) return;
   const [x, y] = player.tile;
-  return interiors.find((m) => m.house.doorTile[0] === x && m.house.doorTile[1] === y);
+  return rooms().find((m) => m.house.doorTile[0] === x && m.house.doorTile[1] === y);
 }
 
 function onExit() {
   const m = player.where;
-  if (!(m instanceof InteriorMap)) return false;
+  if (!(m instanceof Room)) return false;
   return m.isExit(...player.tile);
 }
 
-function goInside(m: InteriorMap) {
+function goInside(m: Room) {
   setMap(m, m.spawn[0], m.spawn[1] - 0.6, 'up');
 }
 
 function goOutside() {
   const m = player.where;
-  if (!(m instanceof InteriorMap)) return;
+  if (!(m instanceof Room)) return;
   const [dx, dy] = m.house.doorTile;
   setMap(village, dx + 0.5, dy + 0.5, 'down');
 }
@@ -230,8 +327,10 @@ function setMap(m: TileMap, x: number, y: number, facing: Walker['facing']) {
   player.facing = facing;
   walkingTo = undefined;
   walkingToDoor = undefined;
+  walkingToStation = undefined;
   keys.clear();
   $('roster').hidden = true;
+  panel?.close();
 }
 
 // ---------------------------------------------------------------- Commandes
@@ -245,6 +344,7 @@ const MOVE: Record<string, [number, number]> = {
 
 function interact() {
   if (target) return talkTo(target);
+  if (station) return openStation(station);
   const door = doorHere();
   if (door) return goInside(door);
   if (onExit()) return goOutside();
@@ -259,6 +359,7 @@ addEventListener('keydown', (e) => {
     player.path = [];
     walkingTo = undefined;
     walkingToDoor = undefined;
+    walkingToStation = undefined;
     e.preventDefault();
   } else if (e.code === 'KeyE' || e.code === 'Space' || e.code === 'Enter') {
     e.preventDefault();
@@ -267,7 +368,8 @@ addEventListener('keydown', (e) => {
     if (!$('roster').hidden || !$('help').hidden) {
       $('roster').hidden = true;
       $('help').hidden = true;
-    } else chat?.close();
+    } else if (panel?.open) panel.close();
+    else chat?.close();
   }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -289,6 +391,8 @@ function villagerAt(cx: number, cy: number) {
 canvas.addEventListener('pointermove', (e) => {
   if (!playing) return;
   hover = villagerAt(e.clientX, e.clientY);
+  hoverStation = hover ? undefined : stationAt(e.clientX, e.clientY);
+  canvas.style.cursor = hover || hoverStation ? 'pointer' : '';
 });
 canvas.addEventListener('pointerdown', (e) => {
   if (!playing) return;
@@ -297,10 +401,18 @@ canvas.addEventListener('pointerdown', (e) => {
   const v = villagerAt(e.clientX, e.clientY);
   walkingTo = undefined;
   walkingToDoor = undefined;
+  walkingToStation = undefined;
   if (v) {
     if (Math.hypot(v.x - player.x, v.y - player.y) < 1.6) return talkTo(v);
     walkingTo = v;
     walkNear(v);
+    return;
+  }
+  // Clic sur un établi ou un pupitre : on y va, puis la fiche s'ouvre.
+  const st = stationAt(e.clientX, e.clientY);
+  if (st) {
+    if (Math.hypot(st.obj.x + 0.5 - player.x, st.obj.y + 0.5 - player.y) < 1.6) return openStation(st);
+    if (player.goTo(player.where, st.spot.x, st.spot.y)) walkingToStation = st;
     return;
   }
   const map = player.where;
@@ -308,13 +420,13 @@ canvas.addEventListener('pointerdown', (e) => {
   const tx = Math.floor(wx), ty = Math.floor(wy);
   // Clic sur une maison : on va à sa porte, puis on entre.
   if (map === village) {
-    const house = interiors.find((m) => tx >= m.house.x && tx < m.house.x + 3 && ty >= m.house.y && ty < m.house.y + 3);
+    const house = rooms().find((m) => tx >= m.house.x && tx < m.house.x + 3 && ty >= m.house.y && ty < m.house.y + 3);
     if (house) {
       if (doorHere() === house) return goInside(house);
       if (player.goTo(map, ...house.house.doorTile)) walkingToDoor = house;
       return;
     }
-  } else if (map instanceof InteriorMap && Math.abs(tx - map.exit[0]) <= 1 && ty >= map.exit[1]) {
+  } else if (map instanceof Room && Math.abs(tx - map.exit[0]) <= 1 && ty >= map.exit[1]) {
     if (onExit()) return goOutside();
     if (player.goTo(map, ...map.exit)) walkingToDoor = 'exit';
     return;
@@ -336,7 +448,7 @@ function walkNear(v: Villager) {
 addEventListener(
   'wheel',
   (e) => {
-    if (!playing || (e.target as HTMLElement).closest('.chat, .roster, .help')) return;
+    if (!playing || (e.target as HTMLElement).closest('.chat, .roster, .help, .res')) return;
     renderer.scale = Math.max(2, Math.min(6, renderer.scale + (e.deltaY < 0 ? 1 : -1)));
   },
   { passive: true },
@@ -363,6 +475,9 @@ $('help-btn').addEventListener('click', () => {
   $('help').hidden = !$('help').hidden;
   $('roster').hidden = true;
 });
+$('res-btn').addEventListener('click', () =>
+  toast('La forge (vos outils) et la bibliothèque (vos bases de connaissance) sont au nord de la place, de part et d’autre de la route.'),
+);
 $('help-close').addEventListener('click', () => ($('help').hidden = true));
 
 function renderRoster() {
@@ -393,14 +508,7 @@ function renderRoster() {
     what.className = 'what';
     what.textContent = v.agent.role ? `${v.agent.role} · ${v.label}` : `${v.label} (${v.place})`;
     btn.append(face, who, what);
-    btn.addEventListener('click', () => {
-      $('roster').hidden = true;
-      talkTo(v);
-      if (v.where === player.where && Math.hypot(v.x - player.x, v.y - player.y) < 1.6) return;
-      // Il vient vous rejoindre pendant que la discussion est ouverte.
-      if (v.summon(player.where, player.x, player.y, () => chat?.villager === v && v.startTalk(player.x, player.y))) v.say('!', 2);
-      else toast(`${v.agent.name} ne trouve pas de chemin jusqu’à vous : la discussion reste ouverte.`);
-    });
+    btn.addEventListener('click', () => summonAndTalk(v));
     li.append(btn);
     ul.append(li);
   }
@@ -459,7 +567,12 @@ function updatePlayer(dt: number) {
     const d = walkingToDoor;
     walkingToDoor = undefined;
     if (d === 'exit' && onExit()) goOutside();
-    else if (d instanceof InteriorMap && doorHere() === d) goInside(d);
+    else if (d instanceof Room && doorHere() === d) goInside(d);
+  }
+  if (walkingToStation && !player.path.length) {
+    const st = walkingToStation;
+    walkingToStation = undefined;
+    if (Math.hypot(st.obj.x + 0.5 - player.x, st.obj.y + 0.5 - player.y) < 1.8) openStation(st);
   }
   if (walkingTo) {
     if (walkingTo.where !== player.where) walkingTo = undefined;
@@ -501,13 +614,21 @@ function frame(now: number) {
     const talking = chat?.villager;
     if (talking && talking.state === 'talk' && (talking.where !== player.where || Math.hypot(talking.x - player.x, talking.y - player.y) > 3.5)) talking.endTalk();
     target = nearest();
+    station = target ? undefined : nearStation();
+    if (panel?.open && player.where instanceof HallMap && !player.path.length && !keys.size) {
+      // La fiche se ferme quand on s'éloigne du poste.
+      const st = player.where.station(panel.current!.id);
+      if (st && Math.hypot(st.obj.x + 0.5 - player.x, st.obj.y + 0.5 - player.y) > 3) panel.close();
+    }
     if (target && target === talking) showPrompt(null);
+    else if (station) showPrompt(`${resourceOf(station)?.kind === 'tool' ? 'Examiner l’outil' : 'Consulter'} « ${station.obj.label} »`);
     else if (target) showPrompt(`Parler à ${target.agent.name}${target.agent.role ? ` · ${target.agent.role}` : ''}`);
     else {
       const door = doorHere();
       if (door) {
         const who = residents(door);
-        showPrompt(who.length ? `Entrer chez ${who.length > 3 ? `${who.slice(0, 3).join(', ')}…` : who.join(', ')}` : 'Entrer');
+        if (door instanceof HallMap) showPrompt(hallLabel(door));
+        else showPrompt(who.length ? `Entrer chez ${who.length > 3 ? `${who.slice(0, 3).join(', ')}…` : who.join(', ')}` : 'Entrer');
       } else showPrompt(onExit() ? 'Sortir' : null);
     }
     if (!$('roster').hidden && (rosterTick += dt) > 1) {
@@ -515,7 +636,7 @@ function frame(now: number) {
       if (document.activeElement?.id !== 'roster-search' || !$<HTMLInputElement>('roster-search').value) renderRoster();
     }
   }
-  renderer.render({ map: player.where, player, villagers, target, hover, time: t, night: nightFactor() }, dt);
+  renderer.render({ map: player.where, player, villagers, target, hover, station: (hoverStation ?? station)?.obj, time: t, night: nightFactor() }, dt);
   requestAnimationFrame(frame);
 }
 
@@ -541,4 +662,4 @@ async function boot() {
 requestAnimationFrame(frame);
 void boot();
 
-Object.assign(window, { world: { village, interiors, player, get villagers() { return villagers; }, renderer, goInside, goOutside } });
+Object.assign(window, { world: { village, interiors, get halls() { return halls; }, get resources() { return resources; }, player, get villagers() { return villagers; }, renderer, goInside, goOutside } });
