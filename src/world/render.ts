@@ -34,6 +34,10 @@ export interface Scene {
   night: number;
   /** Mode aménagement : point suivi par la caméra (au lieu du joueur), en tuiles. */
   focus?: [number, number];
+  /** Caméra qui suit un agent (sur n'importe quelle carte) : centre de la vue, en tuiles. */
+  view?: [number, number];
+  /** Agent suivi par la caméra (nom et état toujours affichés). */
+  followed?: Villager;
   /** Mode aménagement : emprise d'un bâtiment à poser (verte si possible, rouge sinon). */
   ghost?: { x: number; y: number; w: number; h: number; door: [number, number]; ok: boolean; obj?: WorldObject };
   /** Mode aménagement : bâtiment soulevé (estompé à sa place actuelle). */
@@ -167,12 +171,13 @@ export class Renderer {
     // Caméra : suit le joueur dehors ; dedans, reste centrée si la pièce tient à l'écran ou suit le joueur dans les grandes salles multi-ailes.
     const vw = pw / tex, vh = ph / tex;
     let fx: number, fy: number;
+    const eye: [number, number] = s.view ?? s.focus ?? [s.player.x, s.player.y];
     if (this.map.outdoor) {
-      const [px, py] = s.focus ? this.wp(...s.focus) : this.wp(s.player.x, s.player.y);
+      const [px, py] = this.wp(...eye);
       fx = px;
       fy = py - 12;
     } else {
-      const [px, py] = this.wp(s.player.x, s.player.y);
+      const [px, py] = this.wp(...eye);
       const minX = -16, maxX = this.ground.img.width + 16;
       const minY = -60, maxY = this.ground.img.height + 16;
       fx = maxX - minX <= vw ? (minX + maxX) / 2 : Math.max(minX + vw / 2, Math.min(maxX - vw / 2, px));
@@ -265,7 +270,7 @@ export class Renderer {
       const img = nightImg && spr.night ? spr.night : spr.img;
       items.push({ ...box(o), sx: dx, sy: dy, sw: sw0, sh, draw: () => this.drawAlpha(s.ghost!.ok ? 0.75 : 0.4, () => ctx.drawImage(img, dx, dy, sw0, sh)) });
     }
-    const walkers: Walker[] = [...s.villagers.filter((v) => v.where === s.map), s.player];
+    const walkers: Walker[] = [...s.villagers.filter((v) => v.where === s.map), ...(s.player.where === s.map ? [s.player] : [])];
     for (const w of walkers) {
       const [wx, wy] = this.wp(w.x, w.y);
       const sx = Math.round(wx * tex) - camPxX;
@@ -278,6 +283,8 @@ export class Renderer {
         minX: w.x - r, maxX: w.x + r, minY: w.y - r, maxY: w.y + r,
         sx: sx - 8 * tex, sy: sy - 26 * tex, sw: 16 * tex, sh: 28 * tex,
         draw: () => {
+          const real = (w as Villager).real;
+          if (real) this.ring(sx, sy, tex, REAL_COLOR[real], s.time, w === s.followed);
           ctx.drawImage(this.shadow, sx - 7 * tex, sy - 3 * tex, 14 * tex, 6 * tex);
           ctx.drawImage(frame, sx - 8 * tex, sy - (24 - bob) * tex, frame.width * tex, frame.height * tex);
           if (w === s.target) {
@@ -618,10 +625,11 @@ export class Renderer {
         ctx.fillText(l.sub, x, top + 14);
       }
     }
+    const [ex, ey] = s.view ?? s.focus ?? [s.player.x, s.player.y];
     for (const v of s.villagers) {
       if (v.where !== s.map) continue;
-      const d = Math.hypot(v.x - s.player.x, v.y - s.player.y);
-      const focus = v === s.target || v === s.hover;
+      const d = Math.hypot(v.x - ex, v.y - ey);
+      const focus = v === s.target || v === s.hover || v === s.followed;
       if (d > 9 && !focus) continue;
       const [x, y] = this.worldToScreen(v.x, v.y);
       const top = y - 27 * sCss;
@@ -642,9 +650,25 @@ export class Renderer {
       ctx.globalAlpha = 1;
       // État des conversations avec l'agent, sinon une petite humeur passagère.
       const st = v.status;
-      const bubble = v.emote?.live ? v.emote.text : v.waiting ? '❓' : v.thinking || st.generating ? '…' : st.pending ? '❓' : st.unread ? `✉ ${st.unread}` : v.emote?.text;
-      if (bubble) this.bubble(x, top - 18, bubble, v.waiting || (Boolean(st.unread || st.pending) && !v.thinking));
+      const flag = v.flag;
+      const bubble = v.emote?.live ? v.emote.text : v.waiting ? '❓' : v.thinking || st.generating ? '…' : flag ?? (st.pending ? '❓' : st.unread ? `✉ ${st.unread}` : v.emote?.text);
+      const alert = v.waiting || (bubble === flag && flag !== '🎙') || (Boolean(st.unread || st.pending) && !v.thinking && !flag);
+      if (bubble) this.bubble(x, top - 18, bubble.length > 48 ? `${bubble.slice(0, 47)}…` : bubble, alert);
     }
+  }
+
+  /** Anneau qui pulse sous les pieds d'un agent occupé pour de vrai (couleur selon l'occupation). */
+  private ring(sx: number, sy: number, tex: number, color: string, t: number, strong: boolean) {
+    const ctx = this.ctx;
+    const k = 0.5 + 0.5 * Math.sin(t * 3);
+    ctx.save();
+    ctx.globalAlpha = strong ? 0.95 : 0.55 + 0.3 * k;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1, tex * (strong ? 1.4 : 1));
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, (8 + k) * tex, (4 + k * 0.5) * tex, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   }
 
   private bubble(x: number, y: number, text: string, alert = false) {
@@ -682,6 +706,15 @@ export class Renderer {
     ctx.textBaseline = 'bottom';
   }
 }
+
+const REAL_COLOR: Record<NonNullable<Villager['real']>, string> = {
+  work: '#5fd068',
+  waiting: '#ffc53d',
+  blocked: '#ff5a4a',
+  meeting: '#b98cff',
+  automation: '#4fb4ff',
+  talk: '#ff8fd0',
+};
 
 function box(o: WorldObject) {
   return { minX: o.x, maxX: o.x + o.w, minY: o.y, maxY: o.y + o.h };

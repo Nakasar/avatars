@@ -3,6 +3,7 @@ import { findPath } from './path';
 import { hash, rng } from './pixel';
 import { charSheet, lookFromId, type CharSheet, type Facing, type Look } from './sprites';
 import { hallDisplayAt, isCyber, isStarWars } from './theme';
+import type { Duty } from './life';
 
 /** Personnage qui marche sur la grille : position continue (en tuiles), chemin, animation. */
 export class Walker {
@@ -106,6 +107,25 @@ export interface AgentStatus {
 
 type State = 'idle' | 'walk' | 'busy' | 'talk' | 'summoned';
 
+/** Où se joue une occupation réelle : un poste dans un bâtiment, ou un endroit du village. */
+export interface DutyPlace {
+  d: Duty;
+  visit?: Visit;
+  spot?: Spot;
+}
+
+/** Rendez-vous avec un autre agent (mention, passage de main) : ils se rejoignent et se parlent. */
+export interface Encounter {
+  other: Villager;
+  spot: Spot;
+  until: number;
+  text: string;
+  said?: boolean;
+}
+
+/** Couleur de l'anneau sous les pieds d'un agent qui fait vraiment quelque chose. */
+export type RealKind = 'work' | 'waiting' | 'blocked' | 'meeting' | 'automation' | 'talk';
+
 /**
  * Un agent Breign, représenté par un personnage qui vaque à ses occupations dans le village
  * et chez lui (simulation dans le navigateur seulement).
@@ -139,6 +159,12 @@ export class Villager extends Walker {
   /** Le déplacement en cours répond à un vrai appel (pas une occupation au hasard). */
   private liveGoal = false;
   private busySince = 0;
+  /** Occupation réelle du moment (lue dans Breign), et l'endroit où elle se joue. */
+  duty?: DutyPlace;
+  encounter?: Encounter;
+  /** Le déplacement en cours mène à son occupation réelle. */
+  private dutyGoal = false;
+  private dutyRetry = 0;
 
   constructor(readonly agent: AgentInfo, readonly village: VillageMap, public home: InteriorMap) {
     super(lookFromId(agent.id), home.house.doorTile[0] + 0.5, home.house.doorTile[1] + 0.5, village);
@@ -159,6 +185,8 @@ export class Villager extends Walker {
   get label() {
     if (this.state === 'talk') return 'discute avec vous';
     if (this.state === 'summoned') return 'vient vous voir';
+    if (this.encounter && (this.dutyGoal || this.activity === 'duty')) return `${this.encounter.said ? 'discute' : 'va parler'} avec ${this.encounter.other.agent.name}`;
+    if (this.duty && (this.dutyGoal || this.activity === 'duty' || this.goal === this.duty.visit)) return this.duty.d.label;
     if (this.where === this.home && this.state === 'idle') return 'est chez soi';
     const g = this.goal;
     if (g && this.activity === 'visit') return `part ${hallDisplayAt(g.hall.kind, HALLS[g.hall.kind].at)}`;
@@ -311,6 +339,132 @@ export class Villager extends Walker {
     return false;
   }
 
+  /** Ce qu'il fait vraiment (pour l'anneau sous ses pieds), ou rien s'il flâne. */
+  get real(): RealKind | undefined {
+    if (this.encounter) return 'talk';
+    const k = this.duty?.d.kind;
+    if (k === 'waiting' || k === 'held') return 'waiting';
+    if (k === 'blocked') return 'blocked';
+    if (k === 'meeting') return 'meeting';
+    if (k === 'automation') return 'automation';
+    if (k === 'ticket' || this.liveGoal || this.live.length || this.thinking || this.status.generating) return 'work';
+    return undefined;
+  }
+
+  /** Petite pancarte au-dessus de la tête, une fois arrivé : ce qu'il attend de vous, ou sa réunion. */
+  get flag(): string | undefined {
+    if (!this.duty || this.activity !== 'duty' || this.encounter) return;
+    const k = this.duty.d.kind;
+    return k === 'waiting' ? '❓' : k === 'held' ? '🚦' : k === 'blocked' ? '⛔' : k === 'meeting' ? '🎙' : undefined;
+  }
+
+  /** Change d'occupation réelle (ou n'en a plus). */
+  setDuty(p: DutyPlace | undefined) {
+    const before = this.duty;
+    this.duty = p;
+    const same = before && p && before.d.kind === p.d.kind && before.visit?.ref === p.visit?.ref && before.spot?.x === p.spot?.x && before.spot?.y === p.spot?.y;
+    if (same) {
+      this.duty!.d = p!.d;
+      return;
+    }
+    this.dutyRetry = 0;
+    // Le trajet en cours menait à l'ancienne occupation : il n'y va plus.
+    if (this.dutyGoal) {
+      this.dutyGoal = false;
+      this.speed = this.baseSpeed;
+    }
+    // Plus rien à faire là-bas : il reprend sa vie au prochain moment libre.
+    if (this.state === 'busy' && this.activity === 'duty') this.timer = Math.min(this.timer, 0.5);
+  }
+
+  /** Va retrouver un autre agent pour lui parler. */
+  meet(e: Encounter) {
+    this.encounter = e;
+    this.dutyRetry = 0;
+    if (this.state === 'busy') this.timer = Math.min(this.timer, 0.3);
+  }
+
+  private aim(): { visit?: Visit; spot?: Spot; face?: [number, number] } | undefined {
+    const e = this.encounter;
+    if (e) return { spot: e.spot, face: [e.other.x, e.other.y] };
+    const d = this.duty;
+    return d && (d.visit || d.spot) ? { visit: d.visit, spot: d.spot, face: d.spot?.face } : undefined;
+  }
+
+  private atAim(a: { visit?: Visit; spot?: Spot }) {
+    const [x, y] = this.tile;
+    if (a.visit) {
+      const st = a.visit.hall.station(a.visit.ref);
+      return this.where === a.visit.hall && Boolean(st) && x === st!.spot.x && y === st!.spot.y;
+    }
+    return this.where === this.village && Boolean(a.spot) && x === a.spot!.x && y === a.spot!.y;
+  }
+
+  /**
+   * Se rend à son occupation réelle : il sort d'abord du bâtiment où il est, puis va au poste
+   * (dans le bâtiment de la ressource) ou à l'endroit du village. Arrivé, il y reste tant qu'elle dure.
+   */
+  private goDuty(now: number): boolean {
+    const a = this.aim();
+    if (!a) {
+      this.dutyGoal = false;
+      return false;
+    }
+    if (now < this.dutyRetry) return false;
+    if (this.atAim(a)) {
+      this.state = 'busy';
+      this.busySince = now;
+      this.timer = 3;
+      this.activity = 'duty';
+      this.dutyGoal = false;
+      this.speed = this.baseSpeed;
+      this.path = [];
+      if (a.visit) this.goal = a.visit;
+      const face = a.face ?? (a.visit ? a.visit.hall.station(a.visit.ref)?.spot.face : undefined);
+      if (face) this.faceTowards(face[0], face[1]);
+      const e = this.encounter;
+      if (e && !e.said) {
+        e.said = true;
+        this.say(e.text, 7, now, true);
+      }
+      return true;
+    }
+    this.speed = this.baseSpeed * 1.5; // on l'attend : il presse le pas
+    this.dutyGoal = true;
+    if (a.visit && this.where === a.visit.hall) {
+      const st = a.visit.hall.station(a.visit.ref);
+      this.goal = a.visit;
+      if (st && this.goTo(this.where, st.spot.x, st.spot.y)) {
+        this.activity = 'duty';
+        this.state = 'walk';
+        return true;
+      }
+    } else if (this.where instanceof Room) {
+      const [ex, ey] = this.where.exit;
+      if (this.goTo(this.where, ex, ey)) {
+        this.activity = 'leave';
+        this.state = 'walk';
+        return true;
+      }
+    } else if (a.visit) {
+      this.goal = a.visit;
+      const [dx, dy] = a.visit.hall.house.doorTile;
+      if (this.goTo(this.village, dx, dy)) {
+        this.activity = 'visit';
+        this.state = 'walk';
+        return true;
+      }
+    } else if (a.spot && this.goTo(this.village, a.spot.x, a.spot.y)) {
+      this.activity = 'duty';
+      this.state = 'walk';
+      return true;
+    }
+    this.dutyGoal = false;
+    this.speed = this.baseSpeed;
+    this.dutyRetry = now + 6;
+    return false;
+  }
+
   startTalk(px: number, py: number) {
     this.state = 'talk';
     this.path = [];
@@ -361,6 +515,12 @@ export class Villager extends Walker {
 
   update(dt: number, now: number, player: Walker) {
     if (this.emote && this.emote.until < now) this.emote = undefined;
+    if (this.encounter && this.encounter.until < now) {
+      this.encounter = undefined;
+      this.dutyGoal = false;
+      this.speed = this.baseSpeed;
+      if (this.state === 'busy' && this.activity === 'duty') this.timer = Math.min(this.timer, 0.5);
+    }
     const sameMap = player.where === this.where;
     const nearPlayer = (x: number, y: number) => sameMap && Math.hypot(x - player.x, y - player.y) < 0.45;
     switch (this.state) {
@@ -388,11 +548,20 @@ export class Villager extends Walker {
         return;
       case 'walk':
         if (this.live.length && !this.liveGoal && this.goLive(now)) return;
+        // Une occupation réelle vient de commencer : il laisse sa promenade.
+        if (!this.liveGoal && !this.dutyGoal && this.aim() && this.goDuty(now)) return;
         if (this.follow(dt, nearPlayer)) {
           this.moving = false;
           if (this.activity !== 'leave' && this.activity !== 'visit') {
             this.liveGoal = false;
             this.speed = this.baseSpeed;
+          }
+          if (this.activity === 'duty') {
+            this.dutyGoal = false;
+            if (this.goDuty(now)) return;
+            this.state = 'idle';
+            this.timer = 1;
+            return;
           }
           if (this.activity === 'home') return this.enter();
           if (this.activity === 'leave') return this.exit();
@@ -409,6 +578,7 @@ export class Villager extends Walker {
       case 'busy':
         // Au moins 5 s à chaque poste, pour que ça reste lisible, puis l'appel suivant.
         if (this.live.length && now - this.busySince >= 5 && this.goLive(now)) return;
+        if (this.activity !== 'duty' && !this.liveGoal && now - this.busySince >= 1.5 && this.aim() && this.goDuty(now)) return;
         if (this.activity === 'stroll' || this.activity === 'plaza') {
           if (this.R() < dt * 0.15) this.facing = (['down', 'left', 'right', 'up'] as Facing[])[Math.floor(this.R() * 4)];
         }
@@ -416,6 +586,7 @@ export class Villager extends Walker {
         return;
       case 'idle':
         if (this.live.length && this.goLive(now)) return;
+        if (this.aim() && this.goDuty(now)) return;
         if ((this.timer -= dt) > 0) return;
         for (let tries = 0; tries < 4; tries++) {
           const a = this.pickActivity();

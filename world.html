@@ -61,6 +61,7 @@
     <header id="hud" class="hud" hidden>
       <div class="plate"><span id="village-flag" class="flag">🏰</span> <span id="village-name">Village</span></div>
       <button type="button" id="roster-btn" class="chip">Agents <span id="roster-count"></span></button>
+      <button type="button" id="journal-btn" class="chip" title="Ce que font vos agents, en vrai">📰<span class="label"> Gazette</span> <span id="journal-new" class="count" hidden></span></button>
       <button type="button" id="res-btn" class="chip" title="Où trouver les ressources de l’organisation">🏛 <span id="res-count">…</span></button>
       <span class="spacer"></span>
       <button type="button" id="menu-btn" class="chip menu-btn" aria-expanded="false" aria-controls="hud-menu" aria-label="Menu">☰</button>
@@ -92,16 +93,41 @@
       </div>
     </aside>
 
+    <aside id="journal" class="roster journal" hidden aria-label="Gazette du village">
+      <h2>📰 La gazette <button type="button" id="journal-close" class="x" aria-label="Fermer">✕</button></h2>
+      <p class="sub">Ce que font vos agents, en vrai : un clic montre l’agent.</p>
+      <div id="journal-filters" class="res-tabs"></div>
+      <ul id="journal-list" class="journal-list"></ul>
+    </aside>
+
+    <div id="follow" class="follow panel" hidden>
+      <span id="follow-face" class="follow-face"></span>
+      <span class="follow-text"><b>👁 <span id="follow-name"></span></b><small id="follow-what"></small></span>
+      <button type="button" id="follow-card" class="chip">Fiche</button>
+      <button type="button" id="follow-stop" class="chip">Revenir à moi</button>
+    </div>
+
+    <section id="welcome" class="welcome panel" hidden aria-label="Pendant votre absence">
+      <h2>Pendant votre absence <button type="button" id="welcome-close" class="x" aria-label="Fermer">✕</button></h2>
+      <p id="welcome-since" class="sub"></p>
+      <ul id="welcome-facts" class="welcome-facts"></ul>
+      <ul id="welcome-top" class="journal-list compact"></ul>
+      <button type="button" id="welcome-open" class="btn primary">Ouvrir la gazette</button>
+    </section>
+
     <aside id="help" class="help" hidden>
       <h2>Commandes <button type="button" id="help-close" class="x" aria-label="Fermer">✕</button></h2>
       <ul>
         <li><kbd>Z Q S D</kbd> / <kbd>W A S D</kbd> / flèches : marcher</li>
-        <li>Clic ou toucher : aller à un endroit, ou parler à quelqu’un</li>
+        <li>Clic ou toucher : aller à un endroit ; sur un agent, sa fiche (ce qu’il fait, ce qu’il attend de vous, lui confier un ticket, lancer ses automatisations, le suivre des yeux)</li>
         <li><kbd>E</kbd> ou <kbd>Espace</kbd> : parler à l’agent tout proche, entrer dans une maison ou en sortir</li>
         <li>Au nord de la place : la forge (outils), la bibliothèque (bases de connaissance), la mairie (automatisations) et l’espace de travail (projets). Au sud : l’entrepôt (fichiers produits par les agents). Approchez-vous d’un poste pour en ouvrir la fiche.</li>
         <li>Vous apparaissez devant votre maison. Sa boîte aux lettres est votre boîte de réception : drapeau levé, du courrier vous attend.</li>
-        <li>Au-dessus des têtes : ✉ messages non lus, … réponse en cours, ❓ question qui vous attend</li>
-        <li><kbd>Échap</kbd> : fermer la discussion ou un panneau</li>
+        <li>Les agents vont là où ils travaillent vraiment : espace de travail (ticket en cours), mairie (automatisation qui tourne), puits (réunion), devant chez vous (ils attendent votre réponse ou votre feu vert). Sans tâche, ils flânent.</li>
+        <li>Anneau sous les pieds : activité réelle (vert au travail, bleu automatisation, violet réunion, jaune vous attend, rouge bloqué, rose discute avec un autre agent)</li>
+        <li>Au-dessus des têtes : ✉ messages non lus, … réponse en cours, ❓ question qui vous attend, 🚦 feu vert attendu, ⛔ bloqué, 🎙 en réunion</li>
+        <li>📰 Gazette : tout ce qui s’est passé, avec un résumé de ce que vous avez manqué depuis votre dernière visite</li>
+        <li><kbd>Échap</kbd> : fermer la discussion ou un panneau, ou cesser de suivre un agent</li>
         <li>🔨 Aménager : déplacer les bâtiments (<kbd>R</kbd> tourne la porte d’une maison) et choisir dans quelle maison habite chaque agent</li>
         <li>Molette : zoom</li>
       </ul>
