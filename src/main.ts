@@ -8,7 +8,7 @@ import { BreignService, describeError, type BreignSettings } from './breign/Brei
 import { Conversation, type ConversationState } from './conversation/Conversation';
 import { MeetingSession, type MeetingLine, type MeetingSource } from './conversation/Meeting';
 import type { MeetingUio } from '@breign/client';
-import { loadSettings, saveSettings, type AppSettings } from './settings';
+import { adoptSharedOrg, loadSettings, saveSettings, type AppSettings } from './settings';
 import {
   CALLBACK_PATH,
   clearSession,
@@ -32,7 +32,7 @@ const stage = new Stage($('stage'), {
   quality: (new URLSearchParams(location.search).get('quality') as 'high' | 'medium' | 'low') ?? 'high',
 });
 
-let settings: AppSettings = loadSettings();
+let settings: AppSettings = adoptSharedOrg(loadSettings());
 let breign = new BreignService(settings);
 const voice = new Voice((text) => breign.textToSpeech(text), settings.lang);
 let avatar: Character | undefined;

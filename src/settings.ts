@@ -1,5 +1,5 @@
 import type { BreignSettings } from './breign/BreignService';
-import type { BreignAccount, OAuthSettings } from './breign/oauth';
+import { clearSession, sessionClientId, type BreignAccount, type OAuthSettings } from './breign/oauth';
 import type { Appearance } from './avatar/Character';
 import { isOrbColor, type OrbColor } from './orb/colors';
 
@@ -27,8 +27,9 @@ const VERSION = 2;
 
 /**
  * Réglages : valeurs par défaut (variables VITE_*), puis celles enregistrées dans ce navigateur,
- * puis les paramètres d'URL (`?agent=…&app=…&lang=…&model=…&look=orb&color=violet`), qui l'emportent.
- * La clé API n'est jamais lue depuis l'URL, pour éviter qu'elle ne fuite dans un lien partagé.
+ * puis les paramètres d'URL (`?agent=…&app=…&lang=…&model=…&look=orb&color=violet&clientId=…&resource=…`),
+ * qui l'emportent. La clé API et le secret OAuth ne sont jamais lus depuis l'URL, pour éviter qu'ils
+ * ne fuient dans un lien partagé.
  */
 export function loadSettings(): AppSettings {
   const env = import.meta.env;
@@ -66,6 +67,9 @@ export function loadSettings(): AppSettings {
   if (q.get('model')) fromUrl.modelUrl = q.get('model')!;
   if (q.get('look') === 'orb' || q.get('look') === 'human') fromUrl.appearance = q.get('look') as Appearance;
   if (isOrbColor(q.get('color'))) fromUrl.orbColor = q.get('color') as OrbColor;
+  // Organisation partagée par lien (`?clientId=…&resource=…`) ; jamais le secret.
+  if (q.get('clientId')) fromUrl.oauthClientId = q.get('clientId')!.trim();
+  if (q.get('resource')) fromUrl.oauthResource = q.get('resource')!.trim();
   if (q.get('meetingVoice') === 'on' || q.get('meetingVoice') === 'off') fromUrl.meetingVoice = q.get('meetingVoice') as 'on' | 'off';
   const clean = (o: Partial<AppSettings>) =>
     Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== ''));
@@ -83,4 +87,25 @@ export function saveSettings(s: AppSettings) {
   } catch {
     /* stockage indisponible */
   }
+}
+
+/**
+ * Lien partagé `?clientId=…&resource=…` : la configuration de l'organisation est enregistrée dans
+ * ce navigateur (elle survit au retour de connexion), puis retirée de la barre d'adresse pour que
+ * les réglages modifiés ensuite l'emportent. Une session ouverte avec un autre client est fermée.
+ * Renvoie les réglages à jour.
+ */
+export function adoptSharedOrg(s: AppSettings): AppSettings {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('clientId') && !q.has('resource')) return s;
+  const session = sessionClientId();
+  if (session && session !== (s.oauthClientId || 'breign-cli')) {
+    clearSession();
+    if (s.account?.kind === 'oidc') s = { ...s, account: undefined };
+  }
+  saveSettings(s);
+  q.delete('clientId');
+  q.delete('resource');
+  history.replaceState(history.state, '', `${location.pathname}${q.size ? `?${q}` : ''}${location.hash}`);
+  return s;
 }
