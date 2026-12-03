@@ -62,14 +62,17 @@
       <button type="button" id="roster-btn" class="chip">Agents <span id="roster-count"></span></button>
       <button type="button" id="res-btn" class="chip" title="Où trouver les ressources de l’organisation">🏛 <span id="res-count">…</span></button>
       <span class="spacer"></span>
+      <button type="button" id="menu-btn" class="chip menu-btn" aria-expanded="false" aria-controls="hud-menu" aria-label="Menu">☰</button>
+      <div id="hud-menu" class="hud-menu">
       <button type="button" id="arrange-btn" class="chip" aria-pressed="false" title="Déplacer les bâtiments et choisir qui habite où">🔨 Aménager</button>
       <button type="button" id="theme-btn" class="chip" title="Changer de skin (Médiéval Fantastique / Quartier Cyberpunk)">🏰 Médiéval</button>
-      <button type="button" id="help-btn" class="chip" aria-label="Aide">?</button>
+      <button type="button" id="help-btn" class="chip" aria-label="Aide">?<span class="menu-only"> Aide</span></button>
       <a class="chip" href="/" title="Revenir à l’avatar">Avatar</a>
       <button type="button" id="logout" class="chip">Quitter</button>
+      </div>
     </header>
 
-    <div id="prompt" class="prompt" hidden></div>
+    <button type="button" id="prompt" class="prompt" hidden></button>
 
     <aside id="roster" class="roster" hidden>
       <h2>Agents <button type="button" id="roster-close" class="x" aria-label="Fermer">✕</button></h2>
