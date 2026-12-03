@@ -1,17 +1,46 @@
-import { Configuration, ConversationsApi, PromptsApi, type ChatSessionSummaryUio } from '@breign/client';
+import {
+  Configuration,
+  ConversationsApi,
+  PromptsApi,
+  type ChatSessionSummaryUio,
+  type ChatMessageUio,
+  type HumanRequestSummaryUio,
+  type ToolCallResultRequestUio,
+  type ToolCallUio,
+} from '@breign/client';
 import { BreignService, describeError } from '../breign/BreignService';
 import { breignConfig } from '../breign/oauth';
 import { safeStreamingText, stripActions } from '../actions/parse';
 import type { AppSettings } from '../settings';
 import type { Villager } from './entities';
 import { portrait } from './sprites';
-import { demoReply, demoSessions } from './demo';
+import { answerDemoHumanRequest, demoHumanRequests, demoReply, demoSessions } from './demo';
+import {
+  approvalSummary,
+  callCard,
+  humanRequestCard,
+  liveSteps,
+  questionnaireSummary,
+  stepsEl,
+  stepsFromResults,
+  talksToUser,
+  type Step,
+} from './interactions';
 
 interface Msg {
-  role: 'me' | 'agent' | 'info';
+  /** `card` : question ou demande d'autorisation, à laquelle on répond dans le chat. */
+  role: 'me' | 'agent' | 'info' | 'card';
   text: string;
   el?: HTMLElement;
   pending?: boolean;
+  /** Outils appelés pour cette réponse, dans l'ordre. */
+  steps?: Step[];
+  /** Ce qui s'est décidé pendant cette réponse (autorisations, questionnaires), relu de l'historique. */
+  extras?: HTMLElement[];
+  /** Carte à afficher telle quelle (elle garde son état). */
+  node?: HTMLElement;
+  /** Appel en attente que la carte résout. */
+  callId?: string;
 }
 
 /** Ce que l'on sait des fils de discussion de l'utilisateur avec un agent. */
@@ -23,6 +52,8 @@ interface AgentThreads {
   messages: Msg[];
   loaded: boolean;
   busy: boolean;
+  /** Appels qui attendent l'utilisateur, par identifiant. */
+  waiting: Set<string>;
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -93,6 +124,7 @@ export class Chat {
         messages: [],
         loaded: false,
         busy: false,
+        waiting: new Set(),
       };
       this.threads.set(v.agent.id, t);
     }
@@ -164,20 +196,106 @@ export class Chat {
         t.messages = preview ? [{ role: 'agent', text: preview.content }] : [];
       } else {
         const conv = await this.prompts.getConversationById(id);
-        t.messages = conv.messages
-          .filter((m) => (m.role === 'USER' || m.role === 'ASSISTANT') && m.content?.trim())
-          .map((m) => ({ role: m.role === 'USER' ? 'me' : 'agent', text: m.role === 'USER' ? m.content : stripActions(m.content) }));
+        t.messages = conv.messages.map(historyMsg).filter((m): m is Msg => Boolean(m));
         // Lu : les non-lus de ce fil disparaissent.
         const s = t.sessions.find((x) => x.id === id);
         if (s?.unreadCount) {
           void this.conversations?.markConversationAsRead(id).then(() => this.onRead?.(), () => {});
           s.unreadCount = 0;
         }
+        // Tour suspendu (questions, autorisation) : on le reprend là où il attend.
+        const last = [...conv.messages].reverse().find((m) => m.role === 'ASSISTANT');
+        if (last && t.service && !t.busy) {
+          const calls = await t.service.pendingCalls(id, last.id).catch(() => []);
+          if (calls.length) {
+            // Sa bulle repart de l'état du message, suivi en direct.
+            if (t.messages[t.messages.length - 1]?.role === 'agent') t.messages.pop();
+            void this.resume(v, t, id, last.id, calls);
+          }
+        }
       }
     } catch (e) {
       t.messages = [{ role: 'info', text: `Historique illisible : ${await describeError(e)}` }];
     }
     if (v === this.v && t.current === id) this.render(t);
+    void this.loadHumanRequests(v, t, id);
+  }
+
+  /** Questions que l'agent pose depuis ses tâches : affichées au bas du fil ouvert. */
+  private async loadHumanRequests(v: Villager, t: AgentThreads, id: string) {
+    let reqs: HumanRequestSummaryUio[] = [];
+    try {
+      if (!this.settings) reqs = demoHumanRequests(v);
+      else if (t.service && v.agent.organisationId) reqs = (await t.service.pendingHumanRequests(v.agent.organisationId)).filter((r) => r.agentId === v.agent.id);
+    } catch {
+      return; // indisponible sur ce déploiement : rien à montrer
+    }
+    if (t.current !== id) return;
+    for (const r of reqs) {
+      if (t.messages.some((m) => m.callId === r.callId)) continue;
+      const node = humanRequestCard(r, async (answer) => {
+        try {
+          if (t.service) await t.service.answerHumanRequest(r.callId, answer);
+          else answerDemoHumanRequest();
+        } catch (e) {
+          throw new Error(await describeError(e));
+        }
+        this.resolved(v, t, r.callId);
+        this.onRead?.();
+      });
+      this.addCard(v, t, { role: 'card', text: '', node, callId: r.callId });
+    }
+  }
+
+  private addCard(v: Villager, t: AgentThreads, m: Msg) {
+    t.waiting.add(m.callId!);
+    v.waiting = true;
+    t.messages.push(m);
+    if (v === this.v && t === this.t()) {
+      this.log.querySelector('.empty')?.remove();
+      this.append(m);
+    }
+  }
+
+  private resolved(v: Villager, t: AgentThreads, callId: string) {
+    t.waiting.delete(callId);
+    v.waiting = t.waiting.size > 0;
+  }
+
+  /** Cartes des appels qui attendent l'utilisateur (sans doublon). */
+  private showCalls(v: Villager, t: AgentThreads, calls: ToolCallUio[], submit: (c: ToolCallUio, r: ToolCallResultRequestUio) => Promise<void>, reply?: Msg) {
+    for (const c of calls) {
+      if (t.messages.some((m) => m.callId === c.callId)) continue;
+      const node = callCard(c, async (r) => {
+        await submit(c, r);
+        this.resolved(v, t, c.callId);
+        // La suite de la réponse se lit sous la carte à laquelle on vient de répondre.
+        if (reply && !t.waiting.size) this.moveToEnd(t, reply);
+      });
+      this.addCard(v, t, { role: 'card', text: '', node, callId: c.callId });
+    }
+  }
+
+  private moveToEnd(t: AgentThreads, m: Msg) {
+    const i = t.messages.indexOf(m);
+    if (i < 0 || i === t.messages.length - 1) return;
+    t.messages.splice(i, 1);
+    t.messages.push(m);
+    if (m.el?.parentElement === this.log) {
+      this.log.append(m.el);
+      this.log.scrollTop = this.log.scrollHeight;
+    }
+  }
+
+  /** Répond à un appel suspendu par l'API ; une erreur devient un message lisible sur la carte. */
+  private submitter(t: AgentThreads, conversationId: string, messageId: string) {
+    return async (c: ToolCallUio, r: ToolCallResultRequestUio) => {
+      try {
+        await t.service!.submitCall(conversationId, messageId, c.callId, r);
+      } catch (e) {
+        throw new Error(await describeError(e));
+      }
+    };
   }
 
   private newThread() {
@@ -220,41 +338,92 @@ export class Chat {
     this.input.value = '';
     t.messages = t.messages.filter((m) => !(m.role === 'info' && m.text.startsWith('Chargement')));
     const me: Msg = { role: 'me', text };
-    const reply: Msg = { role: 'agent', text: '', pending: true };
-    t.messages.push(me, reply);
+    t.messages.push(me);
     if (v === this.v) {
       this.log.querySelector('.empty')?.remove();
       this.append(me);
-      this.append(reply);
     }
+    const wasNew = t.current === null;
+    await this.reply(v, t, async (onProgress, onWaiting, reply) => {
+      if (!t.service) {
+        await demoReply(v, text, (s) => onProgress({ text: s, done: false }), (tools) => onProgress({ tools, done: false }), (call) =>
+          new Promise((resolve) => this.showCalls(v, t, [call], async (_c, r) => resolve(r), reply())),
+        );
+        return;
+      }
+      const final = await t.service.send(text, onProgress, undefined, undefined, onWaiting);
+      onProgress({ text: final, done: true });
+      if (wasNew && t.service.conversationId) {
+        t.current = t.service.conversationId;
+        // Premier fil avec cet agent : il devient la conversation principale.
+        if (!t.sessions.some((s) => s.isMain) && this.conversations && v.agent.organisationId)
+          await this.conversations.setUserAgentConversation(v.agent.organisationId, v.agent.id, { conversationId: t.current }).catch(() => {});
+      }
+    });
+  }
+
+  /** Reprend un tour suspendu, trouvé en rouvrant le fil : ses cartes, puis la suite de la réponse. */
+  private async resume(v: Villager, t: AgentThreads, conversationId: string, messageId: string, calls: ToolCallUio[]) {
+    await this.reply(v, t, async (onProgress, onWaiting) => {
+      onWaiting(calls, conversationId, messageId);
+      const final = await t.service!.follow(conversationId, messageId, onProgress, undefined, undefined, onWaiting);
+      onProgress({ text: final, done: true });
+    });
+  }
+
+  /**
+   * Une réponse de l'agent : bulle qui se remplit, outils appelés au fil de l'eau, cartes quand
+   * le tour attend l'utilisateur. `run` mène la génération et rappelle ces deux fonctions.
+   */
+  private async reply(
+    v: Villager,
+    t: AgentThreads,
+    run: (
+      onProgress: (p: { text?: string; tools?: string[]; current?: string; done: boolean }) => void,
+      onWaiting: (calls: ToolCallUio[], conversationId: string, messageId: string) => void,
+      reply: () => Msg,
+    ) => Promise<void>,
+  ) {
+    const reply: Msg = { role: 'agent', text: '', pending: true };
+    t.messages.push(reply);
+    if (v === this.v && t === this.t()) this.append(reply);
     t.busy = true;
     v.thinking = true;
     this.renderThreads(t);
-    const wasNew = t.current === null;
     const key = `chat:${v.agent.id}:${Date.now()}`;
-    const update = (s: string) => {
-      reply.text = s;
-      this.paint(reply);
-    };
+    let tools: string[] = [];
     try {
-      if (t.service) {
-        const final = await t.service.send(text, (p) => {
-          update(p.done ? stripActions(p.text) : stripActions(safeStreamingText(p.text), false));
-          if (p.tools?.length) this.onTools?.(v, p.tools, key);
-        });
-        update(stripActions(final));
-        if (wasNew && t.service.conversationId) {
-          t.current = t.service.conversationId;
-          // Premier fil avec cet agent : il devient la conversation principale.
-          if (!t.sessions.some((s) => s.isMain) && this.conversations && v.agent.organisationId)
-            await this.conversations.setUserAgentConversation(v.agent.organisationId, v.agent.id, { conversationId: t.current }).catch(() => {});
-        }
-      } else await demoReply(v, text, update, (tools) => this.onTools?.(v, tools, key));
+      await run(
+        (p) => {
+          if (p.text !== undefined) reply.text = p.done ? stripActions(p.text) : stripActions(safeStreamingText(p.text), false);
+          if (p.tools) {
+            tools = p.tools;
+            const work = tools.filter((n) => !talksToUser(n));
+            if (work.length) this.onTools?.(v, work, key);
+          }
+          reply.steps = tools.length ? liveSteps(tools, p.current ?? (t.service ? undefined : tools[tools.length - 1]), p.done || Boolean(reply.text)) : undefined;
+          this.paint(reply);
+        },
+        (calls, conversationId, messageId) => {
+          v.thinking = !calls.length;
+          if (calls.length) this.showCalls(v, t, calls, this.submitter(t, conversationId, messageId), reply);
+        },
+        () => reply,
+      );
+      // Les étapes définitives (et leurs erreurs) sont dans le message enregistré.
+      const s = t.service;
+      if (s?.conversationId && s.messageId) {
+        const msg = await s.getMessage(s.conversationId, s.messageId).catch(() => undefined);
+        const steps = stepsFromResults(msg?.toolResults);
+        if (steps.length) reply.steps = steps;
+      }
     } catch (e) {
       reply.role = 'info';
-      update(await describeError(e));
+      reply.steps = undefined;
+      reply.text = await describeError(e);
     } finally {
       reply.pending = false;
+      if (reply.steps) reply.steps = reply.steps.map((x) => (x.state === 'run' ? { ...x, state: 'ok' } : x));
       this.paint(reply);
       t.busy = false;
       v.thinking = false;
@@ -313,6 +482,12 @@ export class Chat {
   }
 
   private append(m: Msg) {
+    if (m.node) {
+      m.el = m.node;
+      this.log.append(m.node);
+      this.log.scrollTop = this.log.scrollHeight;
+      return;
+    }
     const div = document.createElement('div');
     div.className = `msg ${m.role}`;
     m.el = div;
@@ -322,15 +497,37 @@ export class Chat {
   }
 
   private paint(m: Msg) {
-    if (!m.el) return;
+    if (!m.el || m.node) return;
     m.el.classList.toggle('pending', Boolean(m.pending));
     m.el.classList.toggle('agent', m.role === 'agent');
     m.el.classList.toggle('info', m.role === 'info');
-    if (m.role === 'agent') m.el.innerHTML = richText(m.text || (m.pending ? '' : '…'));
-    else m.el.textContent = m.text;
+    if (m.role === 'agent') {
+      const open = m.el.querySelector<HTMLDetailsElement>('details.steps')?.open;
+      m.el.replaceChildren();
+      if (m.steps?.length) {
+        const steps = stepsEl(m.steps, m.pending ? !m.text : Boolean(open));
+        m.el.append(steps);
+      }
+      const body = document.createElement('div');
+      body.className = 'body';
+      body.innerHTML = richText(m.text || (m.pending || m.steps?.length || m.extras?.length ? '' : '…'));
+      if (body.innerHTML) m.el.append(body);
+      for (const x of m.extras ?? []) m.el.append(x);
+    } else m.el.textContent = m.text;
     const nearBottom = this.log.scrollHeight - this.log.scrollTop - this.log.clientHeight < 80;
     if (nearBottom) this.log.scrollTop = this.log.scrollHeight;
   }
+}
+
+/** Message de l'historique : texte, outils appelés et décisions prises (sinon rien à montrer). */
+function historyMsg(m: ChatMessageUio): Msg | undefined {
+  if (m.role === 'USER') return m.content?.trim() ? { role: 'me', text: m.content } : undefined;
+  if (m.role !== 'ASSISTANT') return undefined;
+  const steps = stepsFromResults(m.toolResults);
+  const extras = [...(m.questionnaires ?? []).map(questionnaireSummary), ...(m.approvals ?? []).map(approvalSummary)];
+  const text = stripActions(m.content ?? '');
+  if (!text.trim() && !steps.length && !extras.length) return undefined;
+  return { role: 'agent', text, steps: steps.length ? steps : undefined, extras: extras.length ? extras : undefined };
 }
 
 /** Markdown minimal et sûr (texte échappé) : blocs de code, `code`, **gras**, *italique*, liens. */

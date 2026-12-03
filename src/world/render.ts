@@ -616,8 +616,8 @@ export class Renderer {
       ctx.globalAlpha = 1;
       // État des conversations avec l'agent, sinon une petite humeur passagère.
       const st = v.status;
-      const bubble = v.emote?.live ? v.emote.text : v.thinking || st.generating ? '…' : st.pending ? '❓' : st.unread ? `✉ ${st.unread}` : v.emote?.text;
-      if (bubble) this.bubble(x, top - 18, bubble, Boolean(st.unread || st.pending) && !v.thinking);
+      const bubble = v.emote?.live ? v.emote.text : v.waiting ? '❓' : v.thinking || st.generating ? '…' : st.pending ? '❓' : st.unread ? `✉ ${st.unread}` : v.emote?.text;
+      if (bubble) this.bubble(x, top - 18, bubble, v.waiting || (Boolean(st.unread || st.pending) && !v.thinking));
     }
   }
 
