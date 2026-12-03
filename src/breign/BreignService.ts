@@ -35,6 +35,15 @@ export interface ReplyProgress {
   text: string;
   status: string;
   done: boolean;
+  /** Outils appelés jusqu'ici dans cette réponse, dans l'ordre, puis celui en cours. */
+  tools?: string[];
+}
+
+/** Noms des outils d'un statut de message : ceux déjà utilisés, puis celui en cours d'appel. */
+export function toolNames(st: { toolsUsed?: Array<{ name: string }>; toolCall?: { name: string } }): string[] {
+  const used = (st.toolsUsed ?? []).map((t) => t.name).filter(Boolean);
+  const cur = st.toolCall?.name;
+  return cur && used[used.length - 1] !== cur ? [...used, cur] : used;
 }
 
 const TERMINAL = new Set(['completed', 'failed', 'moderated']);
@@ -223,6 +232,7 @@ export class BreignService {
     }
 
     let last = '';
+    let lastTools = 0;
     let delay = 250;
     for (;;) {
       if (signal?.aborted) throw new DOMException('Annulé', 'AbortError');
@@ -230,9 +240,11 @@ export class BreignService {
       const st = await this.prompts.getMessageStatus(res.conversationId, res.messageId);
       const text = st.content ?? '';
       const done = TERMINAL.has(st.status);
-      if (text !== last || done) {
+      const tools = toolNames(st);
+      if (text !== last || done || tools.length !== lastTools) {
         last = text;
-        onProgress({ text, status: st.status, done });
+        lastTools = tools.length;
+        onProgress({ text, status: st.status, done, tools });
         delay = 250;
       } else {
         delay = Math.min(delay * 1.4, 1200);

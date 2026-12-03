@@ -44,6 +44,8 @@ export class Chat {
   onClose?: (v: Villager) => void;
   /** Les non-lus ont changé (relire l'aperçu des agents). */
   onRead?: () => void;
+  /** Outils appelés par l'agent pendant sa réponse (liste cumulée, au fil du suivi). */
+  onTools?: (v: Villager, tools: string[], key: string) => void;
 
   constructor(private settings: AppSettings | null) {
     if (settings) {
@@ -229,13 +231,17 @@ export class Chat {
     v.thinking = true;
     this.renderThreads(t);
     const wasNew = t.current === null;
+    const key = `chat:${v.agent.id}:${Date.now()}`;
     const update = (s: string) => {
       reply.text = s;
       this.paint(reply);
     };
     try {
       if (t.service) {
-        const final = await t.service.send(text, (p) => update(p.done ? stripActions(p.text) : stripActions(safeStreamingText(p.text), false)));
+        const final = await t.service.send(text, (p) => {
+          update(p.done ? stripActions(p.text) : stripActions(safeStreamingText(p.text), false));
+          if (p.tools?.length) this.onTools?.(v, p.tools, key);
+        });
         update(stripActions(final));
         if (wasNew && t.service.conversationId) {
           t.current = t.service.conversationId;
@@ -243,7 +249,7 @@ export class Chat {
           if (!t.sessions.some((s) => s.isMain) && this.conversations && v.agent.organisationId)
             await this.conversations.setUserAgentConversation(v.agent.organisationId, v.agent.id, { conversationId: t.current }).catch(() => {});
         }
-      } else await demoReply(v, text, update);
+      } else await demoReply(v, text, update, (tools) => this.onTools?.(v, tools, key));
     } catch (e) {
       reply.role = 'info';
       update(await describeError(e));

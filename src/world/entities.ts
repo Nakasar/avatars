@@ -119,7 +119,7 @@ export class Villager extends Walker {
   private baseSpeed = 1.5;
   /** Préférences d'occupations : chacun a ses habitudes. */
   private readonly weights: Array<[Activity, number]>;
-  emote?: { text: string; until: number };
+  emote?: { text: string; until: number; live?: boolean };
   /** Réponse en cours de génération dans cette page : bulle « … ». */
   thinking = false;
   status: AgentStatus = { unread: 0, generating: false, pending: 0 };
@@ -129,6 +129,13 @@ export class Villager extends Walker {
   visits: Visit[] = [];
   /** La ressource qu'il est parti utiliser. */
   goal?: Visit;
+  /** Vrais appels d'outils (suivis en direct) qu'il doit encore aller « jouer » à leur poste. */
+  live: Array<{ visit: Visit; at: number }> = [];
+  /** Derniers outils appelés, du plus récent au plus ancien. */
+  recentTools: Array<{ name: string; at: number }> = [];
+  /** Le déplacement en cours répond à un vrai appel (pas une occupation au hasard). */
+  private liveGoal = false;
+  private busySince = 0;
 
   constructor(readonly agent: AgentInfo, readonly village: VillageMap, readonly home: InteriorMap) {
     super(lookFromId(agent.id), home.house.doorTile[0] + 0.5, home.house.doorTile[1] + 0.5, village);
@@ -199,6 +206,9 @@ export class Villager extends Walker {
 
   /** Entre dans le bâtiment de la ressource (forge, mairie…), et va à son poste. */
   private enterHall(g: Visit) {
+    this.live = this.live.filter((l) => !(l.visit.hall === g.hall && l.visit.ref === g.ref));
+    const wasLive = this.liveGoal;
+    this.liveGoal = false;
     this.where = g.hall;
     [this.x, this.y] = g.hall.spawn;
     this.facing = 'up';
@@ -210,6 +220,7 @@ export class Villager extends Walker {
       this.activity = 'work';
       this.spot = st.spot;
       this.state = 'walk';
+      this.liveGoal = wasLive;
     }
   }
 
@@ -226,8 +237,75 @@ export class Villager extends Walker {
     this.path = [];
   }
 
-  say(text: string, seconds = 2.5, now = performance.now() / 1000) {
-    this.emote = { text, until: now + seconds };
+  say(text: string, seconds = 2.5, now = performance.now() / 1000, live = false) {
+    this.emote = { text, until: now + seconds, live };
+  }
+
+  /**
+   * L'agent vient d'appeler un outil (suivi en direct). S'il correspond à un poste, l'appel
+   * rejoint sa file : il ira s'en servir. Sinon, une simple bulle. Les appels au même poste se
+   * fondent en un seul.
+   */
+  useTool(name: string, visit: Visit | undefined, now = performance.now() / 1000) {
+    this.recentTools.unshift({ name, at: now });
+    this.recentTools.length = Math.min(this.recentTools.length, 8);
+    if (visit && !this.live.some((l) => l.visit.hall === visit.hall && l.visit.ref === visit.ref)) this.live.push({ visit, at: now });
+    const more = this.live.length > 1 ? ` +${this.live.length - 1}` : '';
+    this.say(`${visit ? HALL_ICON[visit.hall.kind] : '⚙'} ${shortTool(name)}${more}`, 4, now, true);
+  }
+
+  /**
+   * Va jouer le prochain appel de sa file. Regroupement : d'abord ceux du bâtiment où il se
+   * trouve, sans en ressortir. Rattrapage : avec plus de 45 s de retard, seul le plus récent
+   * compte. Jamais de téléportation : il marche, et ne change de bâtiment que par les portes.
+   */
+  private goLive(now: number) {
+    if (!this.live.length) return false;
+    if (now - this.live[0].at > 45) this.live = this.live.slice(-1);
+    const here = this.live.find((l) => l.visit.hall === this.where);
+    const target = (here ?? this.live[0]).visit;
+    if (here) {
+      this.live.splice(this.live.indexOf(here), 1);
+      const st = target.hall.station(target.ref);
+      this.goal = target;
+      if (st && (this.tile[0] !== st.spot.x || this.tile[1] !== st.spot.y) && this.goTo(this.where, st.spot.x, st.spot.y)) {
+        this.activity = 'work';
+        this.spot = st.spot;
+        this.state = 'walk';
+        this.liveGoal = true;
+        return true;
+      }
+      // Déjà à ce poste : il s'y remet.
+      this.activity = 'work';
+      this.spot = st?.spot;
+      this.state = 'busy';
+      this.busySince = now;
+      this.timer = 8;
+      return true;
+    }
+    this.speed = this.baseSpeed * 1.6; // il a du travail : il presse le pas
+    this.liveGoal = true;
+    if (this.where instanceof Room) {
+      // D'abord sortir du bâtiment où il est.
+      const [ex, ey] = this.where.exit;
+      if (this.goTo(this.where, ex, ey)) {
+        this.activity = 'leave';
+        this.state = 'walk';
+        return true;
+      }
+    } else {
+      this.goal = target;
+      const [dx, dy] = target.hall.house.doorTile;
+      if (this.goTo(this.village, dx, dy)) {
+        this.activity = 'visit';
+        this.state = 'walk';
+        return true;
+      }
+    }
+    this.live.shift();
+    this.liveGoal = false;
+    this.speed = this.baseSpeed;
+    return false;
   }
 
   startTalk(px: number, py: number) {
@@ -306,13 +384,19 @@ export class Villager extends Walker {
         }
         return;
       case 'walk':
+        if (this.live.length && !this.liveGoal && this.goLive(now)) return;
         if (this.follow(dt, nearPlayer)) {
           this.moving = false;
+          if (this.activity !== 'leave' && this.activity !== 'visit') {
+            this.liveGoal = false;
+            this.speed = this.baseSpeed;
+          }
           if (this.activity === 'home') return this.enter();
           if (this.activity === 'leave') return this.exit();
           if (this.activity === 'visit' && this.goal) return this.enterHall(this.goal);
           if (this.where === this.home) this.indoorLeft--;
           this.state = 'busy';
+          this.busySince = now;
           this.timer = this.activity === 'work' ? 10 + this.R() * 14 : 6 + this.R() * 14;
           if (this.spot?.face) this.faceTowards(this.spot.face[0], this.spot.face[1]);
           const e = EMOTES[this.activity];
@@ -320,12 +404,15 @@ export class Villager extends Walker {
         }
         return;
       case 'busy':
+        // Au moins 5 s à chaque poste, pour que ça reste lisible, puis l'appel suivant.
+        if (this.live.length && now - this.busySince >= 5 && this.goLive(now)) return;
         if (this.activity === 'stroll' || this.activity === 'plaza') {
           if (this.R() < dt * 0.15) this.facing = (['down', 'left', 'right', 'up'] as Facing[])[Math.floor(this.R() * 4)];
         }
         if ((this.timer -= dt) <= 0) this.state = 'idle';
         return;
       case 'idle':
+        if (this.live.length && this.goLive(now)) return;
         if ((this.timer -= dt) > 0) return;
         for (let tries = 0; tries < 4; tries++) {
           const a = this.pickActivity();
@@ -341,6 +428,15 @@ export class Villager extends Walker {
         this.timer = 2;
     }
   }
+}
+
+const HALL_ICON: Record<Visit['hall']['kind'], string> = { forge: '🔨', library: '📖', townhall: '⏰', warehouse: '📦', workspace: '📋' };
+
+/** Nom d'outil lisible : sans le préfixe du serveur MCP (`mcp__github__create_issue` → `create_issue`). */
+export function shortTool(name: string) {
+  const parts = name.split('__').filter(Boolean);
+  const n = parts[parts.length - 1] ?? name;
+  return n.length > 24 ? `${n.slice(0, 23)}…` : n;
 }
 
 const EMOTES: Partial<Record<Activity, string[]>> = {
