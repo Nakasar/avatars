@@ -138,7 +138,7 @@ export class Villager extends Walker {
   private liveGoal = false;
   private busySince = 0;
 
-  constructor(readonly agent: AgentInfo, readonly village: VillageMap, readonly home: InteriorMap) {
+  constructor(readonly agent: AgentInfo, readonly village: VillageMap, public home: InteriorMap) {
     super(lookFromId(agent.id), home.house.doorTile[0] + 0.5, home.house.doorTile[1] + 0.5, village);
     this.R = rng(hash(agent.id) ^ 0x9e3779b9);
     this.speed = this.baseSpeed = 1.3 + this.R() * 0.7;

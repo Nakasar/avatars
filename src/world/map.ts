@@ -220,24 +220,132 @@ export class TileMap {
   }
 }
 
+/** Emplacement d'un bâtiment du village : coin nord de son emprise 3 × 3 et face de sa porte. */
+export interface BuildingSlot {
+  x: number;
+  y: number;
+  door: 'x' | 'y';
+}
+
+/** Identifiant stable d'un bâtiment : `house:0`…`house:7`, un type de salle, ou `home`. */
+export type BuildingId = `house:${number}` | HallKind | 'home';
+
+/** Aménagement du village : emplacement de chaque bâtiment (ceux absents gardent leur place). */
+export type VillageLayout = Partial<Record<BuildingId, BuildingSlot>>;
+
+/** Maisons d'agents : rangée nord (porte avant gauche), puis deux au sud-ouest (porte avant droite). */
+const HOUSE_SLOTS: BuildingSlot[] = [
+  ...([[9, 23], [15, 22], [21, 23], [35, 23], [41, 22], [47, 23]] as const).map(([x, y]) => ({ x, y, door: 'y' as const })),
+  ...([[20, 34], [21, 41]] as const).map(([x, y]) => ({ x, y, door: 'x' as const })),
+];
+
+/** Aménagement d'origine. Les salles et la maison de l'utilisateur ont une porte fixe (leur dessin en dépend). */
+export const DEFAULT_LAYOUT: Record<BuildingId, BuildingSlot> = {
+  ...Object.fromEntries(HOUSE_SLOTS.map((s, i) => [`house:${i}`, s])),
+  forge: { x: 25, y: 14, door: 'x' },
+  library: { x: 31, y: 13, door: 'y' },
+  townhall: { x: 25, y: 19, door: 'x' },
+  workspace: { x: 36, y: 31, door: 'x' },
+  warehouse: { x: 25, y: 38, door: 'x' },
+  home: { x: 32, y: 38, door: 'y' },
+} as Record<BuildingId, BuildingSlot>;
+
+const HALL_ORDER: HallKind[] = ['forge', 'library', 'townhall', 'workspace', 'warehouse'];
+
+/** Seules les maisons d'agents peuvent tourner leur porte. */
+export function canRotate(id: BuildingId) {
+  return id.startsWith('house:');
+}
+
+function withDefaults(layout: VillageLayout) {
+  return { ...DEFAULT_LAYOUT, ...layout } as Record<BuildingId, BuildingSlot>;
+}
+
+export function doorTileOf(s: BuildingSlot): [number, number] {
+  return s.door === 'y' ? [s.x + 1, s.y + 3] : [s.x + 3, s.y + 1];
+}
+
 export class VillageMap extends TileMap {
   readonly houses: House[] = [];
   /** Bâtiments des ressources de l'organisation : forge, bibliothèque, mairie, entrepôt, espace de travail. */
   readonly halls: House[] = [];
   /** La maison de l'utilisateur, où il apparaît, et sa boîte aux lettres (sa boîte de réception). */
-  home!: House;
-  mailbox!: WorldObject;
+  readonly home: House;
+  readonly mailbox: WorldObject = { kind: 'mailbox', x: 0, y: 0, w: 1, h: 1, blocking: true, variant: 0 };
+  /** Chaque bâtiment, par identifiant : les mêmes objets d'un aménagement à l'autre. */
+  readonly buildings = new Map<BuildingId, House>();
+  /** Aménagement en vigueur (complet). */
+  layout: Record<BuildingId, BuildingSlot> = { ...DEFAULT_LAYOUT };
 
-  constructor(seed = 7) {
+  /** `probe` : carte de vérification, laissée vide (voir `check`). */
+  constructor(layout: VillageLayout = {}, readonly seed = 7, probe = false) {
     super(60, 60, Ground.Grass);
-    this.build(seed);
+    HOUSE_SLOTS.forEach((_, i) => this.houses.push(this.makeBuilding(`house:${i}`, 'house', i)));
+    HALL_ORDER.forEach((k, i) => this.halls.push(this.makeBuilding(k, k, i)));
+    this.home = this.makeBuilding('home', 'home', 5);
+    if (!probe && !this.relayout(layout)) this.relayout({});
   }
 
-  private build(seed: number) {
-    const R = rng(seed);
-    const C = 30;
+  /** Identifiant du bâtiment `h`. */
+  idOf(h: House): BuildingId | undefined {
+    for (const [id, b] of this.buildings) if (b === h) return id;
+    return undefined;
+  }
 
-    // Teinte de l'herbe : grandes plaques douces.
+  /** Bâtiment dont l'emprise couvre la case (x, y). */
+  buildingAt(x: number, y: number): BuildingId | undefined {
+    for (const [id, b] of this.buildings) if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) return id;
+    return undefined;
+  }
+
+  /**
+   * Reconstruit le village avec cet aménagement. Renvoie `false` (et ne change rien) si un
+   * bâtiment déborde sur l'eau, une route, la place, le potager ou un autre bâtiment, ou si sa porte
+   * ne peut pas être reliée aux chemins.
+   */
+  relayout(layout: VillageLayout): boolean {
+    const next = withDefaults(layout);
+    if (!VillageMap.check(next, this.seed)) return false;
+    this.layout = next;
+    this.reset();
+    this.build(this.seed, next);
+    return true;
+  }
+
+  /** Cet aménagement est-il possible ? (village construit à blanc, sans toucher à celui-ci) */
+  static check(layout: VillageLayout, seed = 7): boolean {
+    const probe = new VillageMap({}, seed, true);
+    probe.terrain(seed);
+    return probe.placeBuildings(withDefaults(layout), true);
+  }
+
+  private makeBuilding(id: BuildingId, kind: House['kind'], variant: number): House {
+    const s = DEFAULT_LAYOUT[id];
+    const h: House = { kind, x: s.x, y: s.y, w: 3, h: 3, blocking: true, variant, door: s.door, doorTile: doorTileOf(s) };
+    this.buildings.set(id, h);
+    return h;
+  }
+
+  private reset() {
+    this.ground.fill(Ground.Grass);
+    this.tint.fill(0);
+    this.decor.fill(0);
+    this.objects.length = 0;
+    this.blocked.fill(0);
+    this.occupied.clear();
+    for (const k of Object.keys(this.spots)) delete this.spots[k as Activity];
+  }
+
+  private build(seed: number, layout: Record<BuildingId, BuildingSlot>) {
+    const R = rng(seed);
+    this.terrain(seed);
+    this.placeBuildings(layout, false);
+    this.furnish(seed, R);
+  }
+
+  /** Herbe, place, routes en croix, étang et potager clôturé : le fond fixe du village. */
+  private terrain(seed: number) {
+    const C = 30;
     for (let y = 0; y < this.h; y++)
       for (let x = 0; x < this.w; x++) this.tint[this.idx(x, y)] = Math.floor(noise2(x / 5, y / 5, seed) * 3);
 
@@ -277,41 +385,103 @@ export class VillageMap extends TileMap {
           this.spot('field', { x, y, face: [x + 1, y] });
         }
       }
+  }
 
-    // Maisons : porte sur la face avant gauche (rangée nord) ou avant droite (sud-ouest).
-    const north: Array<[number, number]> = [[9, 23], [15, 22], [21, 23], [35, 23], [41, 22], [47, 23]];
-    const southWest: Array<[number, number]> = [[20, 34], [21, 41]];
-    let v = 0;
-    for (const [hx, hy] of north) {
-      const door: [number, number] = [hx + 1, hy + 3];
-      this.addHouse(hx, hy, 'y', door, v++);
-      for (let y = door[1]; y < C - 1 && this.g(door[0], y) === Ground.Grass; y++) this.setG(door[0], y, Ground.Path);
+  /**
+   * Pose les bâtiments, relie chaque porte aux chemins par le plus court tracé dans l'herbe et
+   * installe la boîte aux lettres devant la maison de l'utilisateur. `dry` : vérification seule.
+   */
+  private placeBuildings(layout: Record<BuildingId, BuildingSlot>, dry: boolean): boolean {
+    const M = 3; // marge : la forêt du bord reste infranchissable
+    const ids = Object.keys(DEFAULT_LAYOUT) as BuildingId[];
+    const placed: Array<[BuildingId, BuildingSlot]> = [];
+    for (const id of ids) {
+      const s = { ...layout[id] };
+      if (!canRotate(id)) s.door = DEFAULT_LAYOUT[id].door;
+      const door = doorTileOf(s);
+      for (let j = s.y; j < s.y + 3; j++)
+        for (let i = s.x; i < s.x + 3; i++)
+          if (i < M || j < M || i >= this.w - M || j >= this.h - M || this.g(i, j) !== Ground.Grass || this.occupied.has(this.idx(i, j))) return false;
+      const [dx, dy] = door;
+      if (dx >= this.w - M || dy >= this.h - M) return false;
+      if (![Ground.Grass, Ground.Path].includes(this.g(dx, dy)) || this.occupied.has(this.idx(dx, dy))) return false;
+      for (let j = s.y; j < s.y + 3; j++) for (let i = s.x; i < s.x + 3; i++) this.occupied.add(this.idx(i, j));
+      this.occupied.add(this.idx(dx, dy));
+      placed.push([id, s]);
     }
-    for (const [hx, hy] of southWest) {
-      const door: [number, number] = [hx + 3, hy + 1];
-      this.addHouse(hx, hy, 'x', door, v++);
-      for (let x = door[0]; x < C - 1 && this.g(x, door[1]) === Ground.Grass; x++) this.setG(x, door[1], Ground.Path);
+    // Chemins : de chaque porte vers la route, la place ou un chemin déjà tracé.
+    for (const [, s] of placed) {
+      const trail = this.straight(doorTileOf(s), s.door) ?? this.trail(doorTileOf(s));
+      if (!trail) return false;
+      for (const [x, y] of trail) this.setG(x, y, Ground.Path);
     }
+    // Boîte aux lettres : à côté de la porte de l'utilisateur, hors du chemin si possible.
+    const home = layout.home;
+    const [hx, hy] = doorTileOf(home);
+    const around: Array<[number, number]> = [[hx + 1, hy], [hx, hy + 1], [hx - 1, hy], [hx + 1, hy + 1], [hx - 1, hy + 1]];
+    const ok = (x: number, y: number) => this.inside(x, y) && !this.occupied.has(this.idx(x, y)) && this.g(x, y) !== Ground.Water && this.g(x, y) !== Ground.Plaza;
+    const mb = around.find(([x, y]) => ok(x, y) && this.g(x, y) === Ground.Grass) ?? around.find(([x, y]) => ok(x, y));
+    if (!mb) return false;
+    if (dry) return true;
 
-    // Forge et bibliothèque, au nord de la place, de part et d'autre de la route.
-    this.addHouse(25, 14, 'x', [28, 15], 0, 'forge');
-    this.setG(28, 15, Ground.Path);
-    this.addHouse(31, 13, 'y', [32, 16], 1, 'library');
-    this.setG(32, 16, Ground.Path);
-    this.setG(31, 16, Ground.Path);
-    // La mairie, entre la forge et la place ; l'espace de travail, à l'est de la place.
-    this.addHouse(25, 19, 'x', [28, 20], 2, 'townhall');
-    this.setG(28, 20, Ground.Path);
-    this.addHouse(36, 31, 'x', [39, 32], 3, 'workspace');
-    for (let y = 32; y >= 31; y--) this.setG(39, y, Ground.Path);
-    // Au sud : l'entrepôt, et en face la maison de l'utilisateur avec sa boîte aux lettres.
-    this.addHouse(25, 38, 'x', [28, 39], 4, 'warehouse');
-    this.setG(28, 39, Ground.Path);
-    this.addHouse(32, 38, 'y', [33, 41], 5, 'home');
-    for (let x = 33; x >= 31; x--) this.setG(x, 41, Ground.Path);
-    this.mailbox = this.put({ kind: 'mailbox', x: 34, y: 41, w: 1, h: 1, blocking: true, variant: 0 });
-    this.spawn = [33.5, 41.5];
+    for (const [id, s] of placed) {
+      const h = this.buildings.get(id)!;
+      Object.assign(h, { x: s.x, y: s.y, door: s.door, doorTile: doorTileOf(s) });
+      this.put(h);
+      this.occupied.add(this.idx(...h.doorTile));
+    }
+    Object.assign(this.mailbox, { x: mb[0], y: mb[1] });
+    this.put(this.mailbox);
+    this.spawn = [hx + 0.5, hy + 0.5];
+    return true;
+  }
 
+  /** Tracé droit dans l'axe de la porte jusqu'à un chemin, s'il ne traverse que de l'herbe libre. */
+  private straight(from: [number, number], door: 'x' | 'y'): Array<[number, number]> | null {
+    const [ax, ay] = door === 'y' ? [0, 1] : [1, 0];
+    const out: Array<[number, number]> = [];
+    for (let k = 0, [x, y] = from; k < 7; k++, x += ax, y += ay) {
+      if (!this.inside(x, y)) return null;
+      const g = this.g(x, y);
+      if (g === Ground.Path || g === Ground.Plaza) return out;
+      if (g !== Ground.Grass || (k > 0 && this.occupied.has(this.idx(x, y)))) return null;
+      out.push([x, y]);
+    }
+    return null;
+  }
+
+  /** Plus court tracé (4 directions, dans l'herbe libre) d'une porte vers un chemin existant. */
+  private trail(from: [number, number]): Array<[number, number]> | null {
+    const isGoal = (x: number, y: number) => this.g(x, y) === Ground.Path || this.g(x, y) === Ground.Plaza;
+    if (isGoal(...from)) return [];
+    const start = this.idx(...from);
+    const prev = new Map<number, number>([[start, -1]]);
+    const queue = [start];
+    for (let q = 0; q < queue.length; q++) {
+      const cur = queue[q];
+      const x = cur % this.w, y = Math.floor(cur / this.w);
+      if (cur !== start && isGoal(x, y)) {
+        const out: Array<[number, number]> = [];
+        for (let n = prev.get(cur)!; n !== -1; n = prev.get(n)!) out.push([n % this.w, Math.floor(n / this.w)]);
+        return out;
+      }
+      for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nx = x + ax, ny = y + ay;
+        if (nx < 2 || ny < 2 || nx >= this.w - 2 || ny >= this.h - 2) continue;
+        const n = this.idx(nx, ny);
+        if (prev.has(n)) continue;
+        const g = this.g(nx, ny);
+        if (!isGoal(nx, ny) && (g !== Ground.Grass || this.occupied.has(n))) continue;
+        prev.set(n, cur);
+        queue.push(n);
+      }
+    }
+    return null;
+  }
+
+  /** Place, marché, verger, bancs, lampadaires et forêt, autour des bâtiments. */
+  private furnish(seed: number, R: () => number) {
+    const grassFree = (x: number, y: number) => this.g(x, y) === Ground.Grass && this.free(x, y);
     // Puits au centre de la place, étals du marché aux coins.
     this.put({ kind: 'well', x: 29, y: 29, w: 2, h: 2, blocking: true, variant: 0 });
     for (const [x, y] of [[28, 28], [31, 28], [28, 31], [31, 31], [29, 31], [30, 28]] as const)
@@ -324,18 +494,19 @@ export class VillageMap extends TileMap {
     for (let y = 25; y <= 34; y++)
       for (let x = 25; x <= 34; x++) if (this.g(x, y) === Ground.Plaza && !this.occupied.has(this.idx(x, y))) this.spot('plaza', { x, y });
 
-    // Verger au nord-est.
+    // Verger au nord-est (les arbres cèdent la place aux bâtiments déplacés).
     for (let y = 8; y <= 16; y += 2)
       for (let x = 34; x <= 46; x += 3) {
         const ox = x + (y % 4 === 0 ? 1 : 0);
-        this.put({ kind: 'apple', x: ox, y, w: 1, h: 1, blocking: true, variant: Math.floor(R() * 3) });
+        const variant = Math.floor(R() * 3);
+        if (!grassFree(ox, y) || !grassFree(ox, y + 1)) continue;
+        this.put({ kind: 'apple', x: ox, y, w: 1, h: 1, blocking: true, variant });
         this.spot('orchard', { x: ox, y: y + 1, face: [ox + 0.5, y + 0.5] });
       }
 
     // Bancs et panneau.
-    this.put({ kind: 'bench', x: 37, y: 37, w: 1, h: 1, blocking: true, variant: 0 });
-    this.put({ kind: 'bench', x: 47, y: 38, w: 1, h: 1, blocking: true, variant: 0 });
-    this.put({ kind: 'sign', x: 31, y: 36, w: 1, h: 1, blocking: true, variant: 0 });
+    for (const [kind, x, y] of [['bench', 37, 37], ['bench', 47, 38], ['sign', 31, 36]] as const)
+      if (grassFree(x, y)) this.put({ kind, x, y, w: 1, h: 1, blocking: true, variant: 0 });
     for (let y = 35; y < 52; y++)
       for (let x = 35; x < 52; x++) {
         if (this.g(x, y) !== Ground.Sand || this.occupied.has(this.idx(x, y))) continue;
@@ -347,10 +518,12 @@ export class VillageMap extends TileMap {
     for (const [x, y] of [[24, 27], [27, 24], [35, 32], [32, 35], [18, 28], [41, 31], [28, 18], [31, 41], [10, 31], [49, 28]] as const)
       if (this.g(x, y) === Ground.Grass && this.free(x, y)) this.put({ kind: 'lamp', x, y, w: 1, h: 1, blocking: true, variant: 0 });
 
-    // Forêt sur les bords, puis arbres, buissons et rochers épars.
+    // Forêt sur les bords, puis arbres, buissons et rochers épars. Tirage propre à chaque case :
+    // déplacer un bâtiment ne rebat pas les arbres du reste du village.
     for (let y = 0; y < this.h; y++)
       for (let x = 0; x < this.w; x++) {
         if (this.g(x, y) !== Ground.Grass || !this.free(x, y)) continue;
+        const R = rng((seed * 73856093) ^ (x * 19349663) ^ (y * 83492791));
         const edge = Math.min(x, y, this.w - 1 - x, this.h - 1 - y);
         const nz = noise2(x / 3, y / 3, seed + 11);
         const nearPath = this.nearGround(x, y, 1, [Ground.Path, Ground.Plaza, Ground.Soil, Ground.Water]);
@@ -387,16 +560,6 @@ export class VillageMap extends TileMap {
 
   private fence(x: number, y: number): WorldObject {
     return { kind: 'fence', x, y, w: 1, h: 1, blocking: true, variant: 0 };
-  }
-
-  private addHouse(x: number, y: number, door: 'x' | 'y', doorTile: [number, number], variant: number, kind: House['kind'] = 'house') {
-    const h = this.put({ kind, x, y, w: 3, h: 3, blocking: true, variant, door }) as House;
-    h.doorTile = doorTile;
-    if (kind === 'house') this.houses.push(h);
-    else if (kind === 'home') this.home = h;
-    else this.halls.push(h);
-    // Garde dégagée la case devant la porte.
-    this.occupied.add(this.idx(...doorTile));
   }
 }
 
