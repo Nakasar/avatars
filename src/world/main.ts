@@ -5,7 +5,13 @@ import { adoptSharedOrg, closeForeignSession, DEFAULT_API_URL, loadSettings, sav
 import { Chat } from './chat';
 import { DEMO_AGENTS, DEMO_RESOURCES } from './demo';
 import { ActivityTracker } from './activity';
-import { Villager, Walker, type AgentInfo, type Visit } from './entities';
+import { Villager, Walker, type AgentInfo, type DutyPlace, type Visit } from './entities';
+import { Actions } from './actions';
+import { portrait, runButton, showAgent, showMeeting, type CardContext } from './agentcard';
+import { DemoLife } from './demolife';
+import { Journal } from './journal';
+import { BreignLife, OrgLife, type Duty, type LifeEvent } from './life';
+import type { Spot } from './map';
 import { canRotate, HALLS, HallMap, InteriorMap, Room, VillageMap, type BuildingId, type HallKind, type Station, type TileMap } from './map';
 import { Arranger, loadArrangement, saveArrangement } from './arrange';
 import { Renderer } from './render';
@@ -67,6 +73,12 @@ const arranger = new Arranger(village, (layout) => {
   afterRelayout();
 });
 let orgId: string | undefined;
+/** La vie réelle de l'organisation (lue dans Breign, ou scénario de démo). */
+let life: OrgLife | undefined;
+let journal: Journal | undefined;
+let actions: Actions | undefined;
+/** Agent suivi par la caméra (la vue quitte le joueur). */
+let following: Villager | undefined;
 
 // ---------------------------------------------------------------- Écran d'accueil et connexion
 function toast(msg: string, ms = 6000) {
@@ -202,6 +214,7 @@ function start(agents: AgentInfo[], name: string, s: AppSettings | null) {
   panel.orgId = orgId;
   panel.onInboxCount = (n) => setInbox(n);
   if (!s) setInbox(2);
+  startLife(s);
   if (!s) applyResources(DEMO_RESOURCES);
   else if (orgId) {
     const kbs = new Map(agents.map((a) => [a.id, a.kbIds ?? []]));
@@ -294,6 +307,220 @@ function resolveTool(v: Villager, name: string): Visit | undefined {
   );
 }
 
+// ---------------------------------------------------------------- La vie réelle de l'organisation
+const seenKey = () => `breign-world:lastSeen:${orgId ?? 'demo'}`;
+
+function startLife(s: AppSettings | null) {
+  const demo = s ? undefined : new DemoLife();
+  const src = demo ?? (orgId && s ? new BreignLife(s, orgId) : undefined);
+  if (!src) return;
+  const ids = new Set(villagers.map((v) => v.agent.id));
+  let since = Date.now() - 8 * 36e5;
+  if (s) {
+    try {
+      since = Number(localStorage.getItem(seenKey())) || Date.now();
+    } catch {
+      since = Date.now();
+    }
+  }
+  life = new OrgLife(src, (id) => ids.has(id), since, demo ? 4_000 : 20_000);
+  journal = new Journal(life, (id) => villagers.find((v) => v.agent.id === id)?.agent.name ?? 'un agent');
+  actions = new Actions(s, life, demo);
+  actions.onChange = () => void refreshInbox();
+  journal.onPick = (e) => pickEvent(e);
+  life.onDuties = () => applyDuties();
+  life.onEvent = (e) => {
+    journal?.add(e);
+    if (e.fresh) animate(e);
+  };
+  life.onSpeech = (agentId, text) => villagers.find((v) => v.agent.id === agentId)?.say(`🎙 ${text}`, 7, performance.now() / 1000, true);
+  life.onReady = () => {
+    const show = () => journal?.welcome(since, inboxTodo);
+    if (s) void refreshInbox().then(show);
+    else show();
+  };
+  if (panel) {
+    panel.inboxControls = (it, li) => actions?.controls(it, li);
+    panel.runControl = (a) => (a.raw.agentId ? runButton(a.raw.agentId, a.raw.agentName ?? 'L’agent', a.id, a.name, cardContext()) : undefined);
+  }
+  life.start();
+  const mark = () => {
+    try {
+      localStorage.setItem(seenKey(), String(Date.now()));
+    } catch {
+      /* navigation privée */
+    }
+  };
+  if (s) {
+    setInterval(mark, 60_000);
+    addEventListener('pagehide', mark);
+  }
+}
+
+function cardContext(): CardContext {
+  return {
+    panel: panel!,
+    life: life!,
+    actions: actions!,
+    journal: journal!,
+    resources: () => resources,
+    settings: isSignedIn(settings) && orgId ? settings : null,
+    orgId,
+    talk: (v) => summonAndTalk(v),
+    follow: (v) => (following === v ? stopFollow() : follow(v)),
+    following: () => following,
+    meeting: (m) => showMeeting(m, villagers.find((v) => v.agent.id === m.agentId), cardContext()),
+    toast: (m) => toast(m, 5000),
+  };
+}
+
+function openCard(v: Villager) {
+  if (!panel || !life) return;
+  $('roster').hidden = true;
+  journal?.close();
+  showAgent(v, cardContext());
+}
+
+/** Un endroit du village libre autour d'un point, pour placer plusieurs agents sans qu'ils se marchent dessus. */
+function spotsAround(cx: number, cy: number, n: number, ok: (x: number, y: number) => boolean = () => true): Spot[] {
+  const out: Spot[] = [];
+  for (let r = 1; r < 7 && out.length < n; r++)
+    for (let dy = -r; dy <= r; dy++)
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const x = Math.floor(cx) + dx, y = Math.floor(cy) + dy;
+        if (village.isBlocked(x, y) || !ok(x, y) || out.some((s) => s.x === x && s.y === y)) continue;
+        out.push({ x, y, face: [cx, cy] });
+      }
+  return out.sort((a, b) => Math.hypot(a.x + 0.5 - cx, a.y + 0.5 - cy) - Math.hypot(b.x + 0.5 - cx, b.y + 0.5 - cy)).slice(0, n);
+}
+
+/** Où se joue l'occupation réelle d'un agent : un poste (espace de travail, mairie) ou un coin du village. */
+function placeOf(d: Duty, i: number, group: Villager[]): DutyPlace {
+  const hallOf = (k: HallKind) => halls.find((h) => h.kind === k);
+  const station = (k: HallKind, ref?: string, name = '') => {
+    const h = hallOf(k);
+    return h && ref && h.station(ref) ? { hall: h, ref, name } : undefined;
+  };
+  if (d.kind === 'ticket' || d.kind === 'blocked') {
+    const visit = station('workspace', d.projectId, d.ticket?.title ?? '');
+    if (visit) return { d, visit };
+    const h = hallOf('workspace');
+    if (h) return { d, spot: spotsAround(h.house.doorTile[0] + 0.5, h.house.doorTile[1] + 0.5, group.length + 1)[i + 1] };
+  }
+  if (d.kind === 'automation') {
+    const visit = station('townhall', d.taskId, d.label);
+    if (visit) return { d, visit };
+    const h = hallOf('townhall');
+    if (h) return { d, spot: spotsAround(h.house.doorTile[0] + 0.5, h.house.doorTile[1] + 0.5, group.length + 1)[i + 1] };
+  }
+  if (d.kind === 'waiting' || d.kind === 'held') {
+    // Devant chez vous : il attend votre réponse, à côté de la boîte aux lettres.
+    const [hx, hy] = village.home.doorTile;
+    const mb = village.mailbox;
+    const list = spotsAround(hx + 0.5, hy + 0.5, group.length + 2, (x, y) => !(x === hx && y === hy) && !(x === mb.x && y === mb.y));
+    return { d, spot: list[i] };
+  }
+  if (d.kind === 'meeting') {
+    // Réunion autour du puits, au centre de la place.
+    return { d, spot: spotsAround(30, 30, group.length + 4)[i] };
+  }
+  return { d };
+}
+
+/** Chaque agent rejoint son occupation réelle (la plus urgente), ou reprend sa vie. */
+function applyDuties() {
+  if (!life) return;
+  const groups = new Map<string, Villager[]>();
+  const first = new Map<Villager, Duty>();
+  for (const v of villagers) {
+    const d = life.duties.get(v.agent.id)?.[0];
+    if (!d) continue;
+    first.set(v, d);
+    const key = d.kind === 'held' ? 'waiting' : `${d.kind}:${d.kind === 'ticket' || d.kind === 'blocked' ? d.projectId : d.kind === 'automation' ? d.taskId : ''}`;
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push(v);
+  }
+  for (const v of villagers) {
+    const d = first.get(v);
+    if (!d) {
+      v.setDuty(undefined);
+      continue;
+    }
+    const key = d.kind === 'held' ? 'waiting' : `${d.kind}:${d.kind === 'ticket' || d.kind === 'blocked' ? d.projectId : d.kind === 'automation' ? d.taskId : ''}`;
+    const group = groups.get(key)!;
+    v.setDuty(placeOf(d, group.indexOf(v), group));
+  }
+}
+
+let meetSlot = 0;
+/** Ce qui vient de se passer, joué dans le village : bulles, et les agents qui se parlent se rejoignent. */
+function animate(e: LifeEvent) {
+  const v = villagers.find((x) => x.agent.id === e.agentId);
+  if (!v) return;
+  const now = performance.now() / 1000;
+  if (e.kind === 'exchange') {
+    const o = villagers.find((x) => x.agent.id === e.otherId);
+    if (!o || o === v || v.state === 'talk' || o.state === 'talk') return void v.say(`💬 @${o?.agent.name ?? '…'}`, 5, now, true);
+    // Un coin de la place, un peu à l'écart du puits : chacun son tour.
+    const pairs = (village.spots.plaza ?? []).filter((s) => Math.hypot(s.x - 29.5, s.y - 29.5) > 3 && (village.spots.plaza ?? []).some((t) => t.x === s.x + 1 && t.y === s.y));
+    if (!pairs.length) return void v.say(`💬 @${o.agent.name}`, 5, now, true);
+    const a = pairs[meetSlot++ % pairs.length];
+    const b = { x: a.x + 1, y: a.y };
+    const text = e.detail ? `@${o.agent.name} ${e.detail.replace(/^@\S+\s*/, '')}` : `@${o.agent.name} …`;
+    v.meet({ other: o, spot: { x: a.x, y: a.y }, until: now + 28, text });
+    o.meet({ other: v, spot: b, until: now + 28, text: '👍' });
+    return;
+  }
+  const icon: Partial<Record<LifeEvent['kind'], string>> = { comment: '🗨', report: '📄', question: '❓', approval: '✋', ticket: '📋', automation: e.icon, state: e.icon, meeting: e.icon, action: e.icon };
+  const t = icon[e.kind];
+  if (t) v.say(t, 4, now, true);
+}
+
+/** Clic dans la gazette : on montre l'agent (la caméra le suit) et sa fiche, ou la réunion. */
+function pickEvent(e: LifeEvent) {
+  const v = villagers.find((x) => x.agent.id === e.agentId);
+  if (e.meetingId) {
+    const m = life?.meetings.find((x) => x.id === e.meetingId);
+    if (m) {
+      journal?.close();
+      if (v) follow(v);
+      return showMeeting(m, v, cardContext());
+    }
+  }
+  if (!v) return;
+  follow(v);
+  openCard(v);
+}
+
+// ---------------------------------------------------------------- Suivre un agent des yeux
+function follow(v: Villager) {
+  following = v;
+  $('roster').hidden = true;
+  $('follow').hidden = false;
+  $('follow-face').replaceChildren(portrait(v, 30));
+  $('follow-name').textContent = v.agent.name;
+}
+
+function stopFollow() {
+  if (!following) return;
+  following = undefined;
+  $('follow').hidden = true;
+}
+
+$('follow-stop').addEventListener('click', () => stopFollow());
+$('follow-card').addEventListener('click', () => following && openCard(following));
+$('journal-btn').addEventListener('click', () => {
+  $('roster').hidden = true;
+  if (!journal?.open) panel?.close();
+  journal?.toggle();
+});
+$('welcome-close').addEventListener('click', () => ($('welcome').hidden = true));
+$('welcome-open').addEventListener('click', () => {
+  $('welcome').hidden = true;
+  panel?.close();
+  journal?.show();
+});
+
 function talkTo(v: Villager) {
   if (!chat) return;
   walkingTo = undefined;
@@ -381,6 +608,7 @@ function applyResources(res: OrgResources) {
   for (const v of villagers)
     v.visits = halls.flatMap((hall) => itemsOf(hall.kind).filter((x) => x.agents.includes(v.agent.id)).map((x) => ({ hall, ref: x.id, name: x.name })));
   const n = (k: number, one: string, many: string) => `${k} ${k > 1 ? many : one}`;
+  applyDuties();
   $('res-count').textContent = [n(res.projects.length, 'projet', 'projets'), n(res.tools.length, 'outil', 'outils'), n(res.kbs.length, 'base', 'bases'), n(res.automations.length, 'automatisation', 'automatisations')].join(' · ');
 }
 
@@ -664,6 +892,7 @@ addEventListener('keydown', (e) => {
   }
   if (e.code in MOVE) {
     keys.add(e.code);
+    stopFollow();
     player.path = [];
     walkingTo = undefined;
     walkingToDoor = undefined;
@@ -674,7 +903,10 @@ addEventListener('keydown', (e) => {
     e.preventDefault();
     interact();
   } else if (e.key === 'Escape') {
-    if (!$('roster').hidden || !$('help').hidden) {
+    if (!$('welcome').hidden) $('welcome').hidden = true;
+    else if (following) stopFollow();
+    else if (journal?.open) journal.close();
+    else if (!$('roster').hidden || !$('help').hidden) {
       $('roster').hidden = true;
       $('help').hidden = true;
     } else if (panel?.open) panel.close();
@@ -686,8 +918,9 @@ addEventListener('blur', () => keys.clear());
 
 function villagerAt(cx: number, cy: number) {
   let best: Villager | undefined, bestD = Infinity;
+  const map = following?.where ?? player.where;
   for (const v of villagers) {
-    if (v.where !== player.where) continue;
+    if (v.where !== map) continue;
     const [x, y] = renderer.worldToScreen(v.x, v.y);
     const s = renderer.scale;
     if (cx < x - 9 * s || cx > x + 9 * s || cy < y - 26 * s || cy > y + 2 * s) continue;
@@ -707,6 +940,12 @@ canvas.addEventListener('pointermove', (e) => {
     return;
   }
   hover = villagerAt(e.clientX, e.clientY);
+  if (following) {
+    hoverStation = undefined;
+    hoverMailbox = false;
+    canvas.style.cursor = hover ? 'pointer' : '';
+    return;
+  }
   hoverStation = hover ? undefined : stationAt(e.clientX, e.clientY);
   hoverMailbox = !hover && mailboxAt(e.clientX, e.clientY);
   canvas.style.cursor = hover || hoverStation || hoverMailbox ? 'pointer' : '';
@@ -734,12 +973,16 @@ canvas.addEventListener('pointerdown', (e) => {
   walkingToDoor = undefined;
   walkingToStation = undefined;
   walkingToMailbox = false;
+  // Clic sur un agent : sa fiche (ce qu'il fait vraiment, et de quoi agir). Tout près : on lui parle.
   if (v) {
-    if (Math.hypot(v.x - player.x, v.y - player.y) < 1.6) return talkTo(v);
+    if (!following && v.where === player.where && Math.hypot(v.x - player.x, v.y - player.y) < 1.6) return talkTo(v);
+    if (life) return openCard(v);
     walkingTo = v;
     walkNear(v);
     return;
   }
+  // En suivant un agent, un clic ailleurs ramène la vue sur vous.
+  if (following) return stopFollow();
   // Clic sur la boîte aux lettres : on y va, puis la boîte de réception s'ouvre.
   if (mailboxAt(e.clientX, e.clientY)) {
     if (nearMailbox()) return openInbox();
@@ -889,7 +1132,7 @@ function renderRoster() {
   ul.replaceChildren();
   const sorted = [...villagers]
     .filter((v) => !q || `${v.agent.name} ${v.agent.role ?? ''} ${v.agent.description ?? ''}`.toLowerCase().includes(q))
-    .sort((a, b) => b.status.unread - a.status.unread || a.agent.name.localeCompare(b.agent.name, 'fr'));
+    .sort((a, b) => b.status.unread - a.status.unread || Number(Boolean(b.real)) - Number(Boolean(a.real)) || a.agent.name.localeCompare(b.agent.name, 'fr'));
   for (const v of sorted) {
     const li = document.createElement('li');
     const btn = document.createElement('button');
@@ -910,6 +1153,10 @@ function renderRoster() {
     const what = document.createElement('span');
     what.className = 'what';
     what.textContent = v.agent.role ? `${v.agent.role} · ${v.label}` : `${v.label} (${v.place})`;
+    if (v.real) {
+      who.dataset.real = v.real;
+      who.title = 'Activité réelle en cours';
+    }
     btn.append(face, who, what);
     btn.addEventListener('click', () => summonAndTalk(v));
     li.append(btn);
@@ -1040,7 +1287,10 @@ function frame(now: number) {
       const st = panel.current && player.where.station(panel.current.id);
       if (st && Math.hypot(st.obj.x + 0.5 - player.x, st.obj.y + 0.5 - player.y) > 3) panel.close();
     }
-    if (target && target === talking) showPrompt(null);
+    if (following) {
+      $('follow-what').textContent = `${following.label} · ${following.place}`;
+      showPrompt(null);
+    } else if (target && target === talking) showPrompt(null);
     else if (station) showPrompt(`${STATION_VERB[resourceOf(station)?.kind ?? 'kb']} « ${station.obj.label} »`);
     else if (nearMailbox()) showPrompt(inboxTodo ? `Relever le courrier · ${inboxTodo} à traiter` : 'Ouvrir la boîte de réception');
     else if (target) showPrompt(`Parler à ${target.agent.name}${target.agent.role ? ` · ${target.agent.role}` : ''}`);
@@ -1058,14 +1308,17 @@ function frame(now: number) {
       if (document.activeElement?.id !== 'roster-search' || !$<HTMLInputElement>('roster-search').value) renderRoster();
     }
   }
-  const mail = { obj: village.mailbox, count: inboxTodo, focus: hoverMailbox || (!target && nearMailbox()) };
+  if (following && !villagers.includes(following)) stopFollow();
+  const mail = { obj: village.mailbox, count: inboxTodo, focus: !following && (hoverMailbox || (!target && nearMailbox())) };
   const edit = arranger.active && player.where === village;
   const picked = edit && arranger.picked && !arranger.carrying ? village.buildings.get(arranger.picked) : undefined;
   renderer.render(
     {
-      map: player.where,
+      map: following?.where ?? player.where,
       player,
       villagers,
+      view: following ? [following.x, following.y] : undefined,
+      followed: following,
       target: edit ? undefined : target,
       hover: edit ? undefined : hover,
       station: edit ? undefined : (hoverStation ?? station)?.obj,
@@ -1109,4 +1362,4 @@ async function boot() {
 requestAnimationFrame(frame);
 void boot();
 
-Object.assign(window, { world: { village, arranger, interiors, get halls() { return halls; }, get resources() { return resources; }, player, get villagers() { return villagers; }, renderer, goInside, goOutside } });
+Object.assign(window, { world: { get life() { return life; }, follow, village, arranger, interiors, get halls() { return halls; }, get resources() { return resources; }, player, get villagers() { return villagers; }, renderer, goInside, goOutside } });

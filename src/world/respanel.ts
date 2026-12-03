@@ -24,6 +24,10 @@ export class ResourcePanel {
   /** Clic sur un agent de la fiche : ouvrir la discussion avec lui. */
   onAgent?: (v: Villager) => void;
   private seq = 0;
+  /** Boutons d'action sous un élément de la boîte de réception (répondre, valider…). */
+  inboxControls?: (it: InboxItemUio, li: HTMLElement) => void;
+  /** Bouton « Lancer maintenant » d'une automatisation. */
+  runControl?: (a: AutomationRes) => HTMLElement | undefined;
 
   constructor(private settings: AppSettings | null, private villagers: () => Villager[]) {
     el('res-close').addEventListener('click', () => this.close());
@@ -38,6 +42,16 @@ export class ResourcePanel {
     this.current = undefined;
     this.inbox = false;
     this.seq++;
+  }
+
+  /** Ouvre le panneau pour un autre contenu (fiche d'agent, réunion) : son corps, et de quoi savoir s'il est toujours affiché. */
+  frame(icon: string | HTMLElement, name: string, kind: string, dataKind: string) {
+    this.current = undefined;
+    this.inbox = false;
+    const seq = this.head('', name, kind, dataKind);
+    if (typeof icon === 'string') el('res-icon').textContent = icon;
+    else el('res-icon').replaceChildren(icon);
+    return { body: this.body, alive: () => this.alive(seq) };
   }
 
   private head(icon: string, name: string, kind: string, dataKind: string) {
@@ -79,6 +93,8 @@ export class ResourcePanel {
     if (t.nextRunAt) fact(facts, 'Prochaine', when(new Date(t.nextRunAt).toISOString()));
     if (t.lastRun) fact(facts, 'Dernière', `${when(new Date(t.lastRun.triggeredAt).toISOString())} · ${outcome(String(t.lastRun.status))}`);
     this.body.append(facts, this.agents(a.agents, 'Confiée à'));
+    const run = this.runControl?.(a);
+    if (run) this.body.append(run);
     if (t.message) {
       const sec = section('Consigne');
       sec.append(p(t.message.length > 600 ? `${t.message.slice(0, 600)}…` : t.message, 'quote'));
@@ -249,6 +265,7 @@ export class ResourcePanel {
         const where = [it.project?.name, it.ticket ? `${it.ticket.key} · ${it.ticket.title}` : ''].filter(Boolean).join(' · ');
         if (where) li.append(p(where, 'muted small'));
         const v = String(it.requestedBy?.type) === 'agent' && it.requestedBy.id ? byId.get(it.requestedBy.id) : undefined;
+        if (tab === 'todo') this.inboxControls?.(it, li);
         if (v) {
           const b = document.createElement('button');
           b.type = 'button';
@@ -438,15 +455,15 @@ export class ResourcePanel {
   }
 }
 
-const STATE: Record<string, string> = { assigned: 'assigné', held: 'en attente', working: 'au travail', waiting: 'attend', blocked: 'bloqué', done: 'terminé' };
+export const STATE: Record<string, string> = { assigned: 'assigné', held: 'en attente', working: 'au travail', waiting: 'attend', blocked: 'bloqué', done: 'terminé' };
 const COLUMN: Record<string, string> = { backlog: 'En attente', todo: 'À faire', doing: 'En cours', review: 'En revue', done: 'Faits' };
-const KIND: Record<string, string> = { question: 'Question', ticket_proposal: 'Proposition de ticket', review: 'Relecture', go_ahead: 'Feu vert', approval: 'Approbation', mention: 'Mention' };
+export const KIND: Record<string, string> = { question: 'Question', ticket_proposal: 'Proposition de ticket', review: 'Relecture', go_ahead: 'Feu vert', approval: 'Approbation', mention: 'Mention' };
 
-function outcome(s: string) {
+export function outcome(s: string) {
   return s === 'success' ? 'réussie' : s === 'error' ? 'échec' : s === 'running' ? 'en cours' : s;
 }
 
-function row(title: string, pill: string, cls = '') {
+export function row(title: string, pill: string, cls = '') {
   const head = document.createElement('div');
   head.className = 'res-row';
   const b = document.createElement('b');
@@ -489,14 +506,14 @@ function el<T extends HTMLElement = HTMLElement>(id: string) {
   return document.getElementById(id) as T;
 }
 
-function p(text: string, cls = '') {
+export function p(text: string, cls = '') {
   const e = document.createElement('p');
   if (cls) e.className = cls;
   e.textContent = text;
   return e;
 }
 
-function section(title: string) {
+export function section(title: string) {
   const s = document.createElement('section');
   const h = document.createElement('h3');
   h.textContent = title;
@@ -504,7 +521,7 @@ function section(title: string) {
   return s;
 }
 
-function fact(dl: HTMLElement, k: string, v: string) {
+export function fact(dl: HTMLElement, k: string, v: string) {
   const dt = document.createElement('dt');
   dt.textContent = k;
   const dd = document.createElement('dd');
@@ -543,7 +560,7 @@ function size(b: number) {
   return `${(b / 1024 ** 2).toFixed(1).replace('.', ',')} Mo`;
 }
 
-function when(iso: string) {
+export function when(iso: string) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleString('fr-FR', { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric', hour: '2-digit', minute: '2-digit' });

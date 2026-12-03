@@ -853,3 +853,141 @@ html[data-theme='starwars'] .hud-menu { border-width: 2px; }
   /* Le nom du village laisse sa place : le drapeau suffit. */
   #village-name { display: none; }
 }
+
+/* ---------------------------------------------------------------- Vie réelle : gazette, suivi, fiche d'agent */
+.chip .count {
+  display: inline-block;
+  min-width: 1.4em;
+  padding: 0 5px;
+  margin-left: 2px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--wood-dark);
+  font-size: 12px;
+  text-align: center;
+}
+.chip .count[hidden] { display: none; }
+.journal { width: min(380px, calc(100% - 20px)); display: flex; flex-direction: column; }
+.journal .res-tabs { flex-wrap: wrap; margin-bottom: 8px; }
+.journal .res-tabs .chip { font-size: 12px; padding: 3px 8px; box-shadow: none; }
+.journal-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.roster .journal-list { gap: 4px; }
+.journal-list .day { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--wood); margin-top: 6px; }
+.journal-list .empty { font-size: 13px; opacity: 0.75; font-style: italic; }
+.journal-list .jr {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  gap: 8px;
+  align-items: start;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.45);
+  border: 2px solid transparent;
+  border-left: 4px solid var(--parchment-dark);
+  border-radius: 8px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.journal-list .jr:hover, .journal-list .jr:focus-visible { border-color: var(--wood); }
+.journal-list .jr.ok { border-left-color: #5fa856; }
+.journal-list .jr.ko { border-left-color: #c8463a; }
+.journal-list .jr.wait { border-left-color: #e0a530; }
+.jr-icon { font-size: 16px; line-height: 1.2; text-align: center; }
+.jr-text { min-width: 0; overflow-wrap: anywhere; }
+.jr-text small { display: block; opacity: 0.8; font-size: 12px; margin-top: 1px; }
+.jr-text small.jr-meta { opacity: 0.6; }
+.jr time { font-size: 11px; opacity: 0.65; white-space: nowrap; }
+.journal-list.compact .jr { font-size: 12px; }
+html[data-theme='cyberpunk'] .journal-list .jr,
+html[data-theme='starwars'] .journal-list .jr { background: rgba(255, 255, 255, 0.05); }
+
+.follow {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 6px;
+  z-index: 5;
+  max-width: calc(100% - 20px);
+}
+.follow[hidden] { display: none; }
+.follow-face { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 6px; background: var(--parchment-dark); flex: none; }
+.follow-text { display: flex; flex-direction: column; min-width: 0; font-size: 14px; }
+.follow-text small { font-size: 12px; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 42vw; }
+.follow .chip { font-size: 12px; padding: 4px 8px; box-shadow: none; }
+
+.welcome {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(460px, calc(100% - 24px));
+  max-height: calc(100% - 100px);
+  overflow: auto;
+  padding: 14px 16px;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.welcome[hidden] { display: none; }
+.welcome h2 { margin: 0; font-size: 19px; display: flex; justify-content: space-between; align-items: center; color: var(--wood); }
+.welcome .sub { margin: 0; font-size: 13px; opacity: 0.8; }
+.welcome-facts { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+.welcome .btn { align-self: flex-end; }
+
+.res[data-kind='agent'] .res-icon, .res[data-kind='meeting'] .res-icon { background: var(--parchment-dark); }
+.res-body .now { font-weight: 700; font-size: 15px; }
+.res-body .now[data-real='work'] { color: #2f7d34; }
+.res-body .now[data-real='waiting'] { color: #9a6a00; }
+.res-body .now[data-real='blocked'] { color: #a8332a; }
+.res-body .now[data-real='meeting'] { color: #6b3fb5; }
+.res-body .now[data-real='automation'] { color: #1f6fae; }
+.res-body .now[data-real='talk'] { color: #b03d86; }
+html[data-theme='cyberpunk'] .res-body .now[data-real],
+html[data-theme='starwars'] .res-body .now[data-real] { filter: brightness(1.8); }
+.res-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.res-actions .btn, .res-body .btn.small { padding: 5px 10px; font-size: 13px; box-shadow: 0 2px 0 var(--wood-dark); }
+.res-actions .btn.ghost, .res-body .btn.ghost.small { box-shadow: none; }
+.res-actions textarea, .res-form input, .res-form textarea, .res-form select {
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 8px;
+  border: 2px solid var(--wood);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--ink);
+  box-sizing: border-box;
+}
+html[data-theme='cyberpunk'] .res-actions textarea, html[data-theme='cyberpunk'] .res-form :is(input, textarea, select),
+html[data-theme='starwars'] .res-actions textarea, html[data-theme='starwars'] .res-form :is(input, textarea, select) { background: rgba(0, 0, 0, 0.3); }
+.res-choices { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
+.res-form { display: flex; flex-direction: column; gap: 6px; }
+.res-form .btn { align-self: flex-start; padding: 6px 12px; font-size: 13px; }
+.res-body .ok { color: #2f7d34; font-weight: 600; }
+.meet-log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 40vh; overflow: auto; font-size: 13px; }
+.meet-log li { background: rgba(255, 255, 255, 0.4); border-radius: 6px; padding: 4px 8px; }
+.meet-log li.agent { background: rgba(185, 140, 255, 0.25); }
+.roster .who[data-real]::before { content: '●'; margin-right: 4px; font-size: 11px; vertical-align: 1px; }
+.roster .who[data-real='work']::before { color: #3fa648; }
+.roster .who[data-real='waiting']::before { color: #e0a530; }
+.roster .who[data-real='blocked']::before { color: #c8463a; }
+.roster .who[data-real='meeting']::before { color: #8a5ad6; }
+.roster .who[data-real='automation']::before { color: #2f8fd6; }
+.roster .who[data-real='talk']::before { color: #d65aa6; }
+@media (max-width: 760px) {
+  #journal-btn .label { display: none; }
+  .follow { bottom: 10px; }
+}
+
+.res-form label { display: flex; gap: 6px; align-items: flex-start; }
+.res-form input[type='checkbox'] { width: auto; margin: 2px 0 0; flex: none; }
+.res-list li > .btn.small { align-self: flex-start; }

@@ -126,7 +126,9 @@ export type Activity =
   // Chez soi
   | 'desk' | 'books' | 'coffee' | 'hearth' | 'leave'
   // Aller utiliser un outil ou consulter une base de connaissance
-  | 'visit' | 'work';
+  | 'visit' | 'work'
+  // Occupation réelle (ticket, automatisation, réunion, rendez-vous avec un autre agent)
+  | 'duty';
 
 export const OUTDOOR: Activity[] = ['well', 'market', 'field', 'pond', 'plaza', 'orchard', 'home', 'stroll'];
 export const INDOOR: Activity[] = ['desk', 'books', 'coffee', 'hearth'];
@@ -147,6 +149,7 @@ export const ACTIVITY_LABEL: Record<Activity, string> = {
   leave: 'sort de chez soi',
   visit: 'part travailler',
   work: 'travaille',
+  duty: 'est occupé',
 };
 
 /** Carte en tuiles : le village, ou l'intérieur d'une maison. */
