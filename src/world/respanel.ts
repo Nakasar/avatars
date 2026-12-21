@@ -144,7 +144,7 @@ export class ResourcePanel {
       name.className = 'linkish';
       name.textContent = f.name;
       name.title = 'Télécharger';
-      name.addEventListener('click', () => void this.download(f.ticketId, f.id, name));
+      name.addEventListener('click', () => f.ticketId && void this.download(f.ticketId, f.id, name));
       const pill = document.createElement('span');
       pill.className = 'res-pill';
       pill.textContent = mimeLabel(f.mimeType);

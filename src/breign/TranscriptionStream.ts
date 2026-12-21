@@ -19,6 +19,8 @@
  * `open()` (le ticket est à usage unique), avec un délai croissant.
  */
 
+import { Resampler, toPcm16 } from './pcm';
+
 export interface TranscriptionSessionInfo {
   wsUrl: string;
   ticket: string;
@@ -72,9 +74,7 @@ export class TranscriptionStream {
   private sampleRate = 16000;
   /** Échantillons au débit de la session, pas encore envoyés. */
   private out: number[] = [];
-  /** Position fractionnaire du rééchantillonneur (entre deux appels). */
-  private resamplePos = 0;
-  private lastInput = 0;
+  private resampler = new Resampler();
   state: StreamState = 'closed';
   mode?: string;
   model?: string;
@@ -99,20 +99,7 @@ export class TranscriptionStream {
    */
   pushAudio(samples: Float32Array, inputRate: number) {
     if (this.stopped) return;
-    const ratio = inputRate / this.sampleRate;
-    // Rééchantillonnage linéaire, continu d'un appel à l'autre : l'index -1 désigne le dernier
-    // échantillon de l'appel précédent.
-    const prev = this.lastInput;
-    const at = (k: number) => (k < 0 ? prev : samples[k]);
-    let pos = this.resamplePos;
-    while (Math.floor(pos) + 1 < samples.length) {
-      const i = Math.floor(pos);
-      const a = at(i);
-      this.out.push(a + (samples[i + 1] - a) * (pos - i));
-      pos += ratio;
-    }
-    this.resamplePos = pos - samples.length;
-    if (samples.length) this.lastInput = samples[samples.length - 1];
+    this.resampler.push(samples, inputRate, this.sampleRate, this.out);
 
     const frame = Math.round((this.sampleRate * FRAME_MS) / 1000);
     if (!this.ready) {
@@ -285,17 +272,6 @@ export class TranscriptionStream {
     this.state = s;
     this.opts.onState?.(s, detail);
   }
-}
-
-/** Float [-1, 1] → PCM16 little-endian. */
-export function toPcm16(samples: ArrayLike<number>): ArrayBuffer {
-  const buf = new ArrayBuffer(samples.length * 2);
-  const v = new DataView(buf);
-  for (let i = 0; i < samples.length; i++) {
-    const s = Math.max(-1, Math.min(1, samples[i]));
-    v.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-  }
-  return buf;
 }
 
 function describeStreamError(f: TranscriptFrame) {

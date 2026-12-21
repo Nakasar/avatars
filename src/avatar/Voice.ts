@@ -1,6 +1,7 @@
 import { AudioLipsync, TextLipsync, type VisemeFrame } from './lipsync';
 import { parseActions } from '../actions/parse';
 import type { ActionCode } from '../actions/vocabulary';
+import { PcmPlayer } from './PcmPlayer';
 
 export type TtsFn = (text: string) => Promise<string | null>;
 
@@ -36,6 +37,9 @@ export class Voice {
   private textLipsync = new TextLipsync();
   private queue: Utterance[] = [];
   private playing = false;
+  /** Voix native de l'agent, reçue en flux (voir `NativeVoice`) : même sortie, même lip-sync. */
+  readonly live = new PcmPlayer(this.ctx, this.analyser);
+  private wasSpeaking = false;
   private mode: 'audio' | 'text' | 'idle' = 'idle';
   private current?: AudioBufferSourceNode;
   private generation = 0;
@@ -47,6 +51,7 @@ export class Voice {
 
   constructor(private tts: TtsFn, public lang = 'fr') {
     this.analyser.connect(this.ctx.destination);
+    this.live.onPlayingChange = () => this.notify();
   }
 
   /** À appeler depuis un geste utilisateur (politique d'autoplay des navigateurs). */
@@ -55,7 +60,7 @@ export class Voice {
   }
 
   get speaking() {
-    return this.playing;
+    return this.playing || this.live.playing;
   }
 
   /**
@@ -91,7 +96,7 @@ export class Voice {
 
   /** Une phrase est en cours ou en attente. */
   get busy() {
-    return this.playing || this.queue.length > 0;
+    return this.speaking || this.queue.length > 0;
   }
 
   stop() {
@@ -101,11 +106,12 @@ export class Voice {
     this.current?.stop();
     speechSynthesis.cancel();
     this.textLipsync.clear();
+    this.live.flush();
     this.setPlaying(false);
   }
 
   sample(dt: number): { visemes: VisemeFrame; energy: number } {
-    if (this.mode === 'audio') return this.audioLipsync.sample(dt);
+    if (this.mode === 'audio' || this.live.playing) return this.audioLipsync.sample(dt);
     return this.textLipsync.sample(dt);
   }
 
@@ -229,7 +235,13 @@ export class Voice {
     if (this.playing === p) return;
     this.playing = p;
     if (!p) this.mode = 'idle';
-    this.onSpeakingChange?.(p);
+    this.notify();
+  }
+
+  private notify() {
+    if (this.speaking === this.wasSpeaking) return;
+    this.wasSpeaking = this.speaking;
+    this.onSpeakingChange?.(this.speaking);
   }
 }
 

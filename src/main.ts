@@ -23,6 +23,8 @@ import type { Expression } from './avatar/Avatar';
 import type { NativeAction } from './breign/nativeActions';
 import { AppSocket, appSocketUrl, type AppMessage, type SocketState } from './breign/AppSocket';
 import { resolveAction } from './actions/vocabulary';
+import { callCard } from './world/interactions';
+import type { VoiceApproval } from './conversation/NativeVoice';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -266,6 +268,7 @@ function connectSocket() {
 }
 window.addEventListener('pagehide', () => {
   socket?.close();
+  conversation.rest(); // libère l'agent sans attendre son délai d'inactivité
   meeting.pause(); // la réunion continue : elle sera reprise au prochain 🎧/🎙️
 });
 
@@ -300,11 +303,50 @@ const conversation = new Conversation(voice, () => breign, () => avatar, {
   },
   onAppAction: handleAppAction,
   onSuggestions: showSuggestions,
+  onActivity: (label) => {
+    activity = label ?? '';
+    updateHint();
+  },
+  onApproval: (request, resolvedId) => (request ? void showApproval(request) : closeApproval(resolvedId)),
+  onReplaced: (message) => {
+    showError(message);
+    $('start').classList.remove('hidden'); // un geste la reprend ici
+  },
   onLiveTranscription: (live) => {
     document.body.dataset.live = live ? 'on' : 'off';
     updateHint();
   },
 });
+
+/** Ce que l'agent fait pendant qu'on attend (« Recherche dans le catalogue »…), en voix native. */
+let activity = '';
+
+// Autorisation d'un outil pendant la conversation : une carte, comme dans le chat du village.
+// (Quand l'agent l'accepte, un « oui » à voix haute suffit : Breign prévient et la carte se ferme.)
+const approvals = $('approvals');
+const resolvedApprovals = new Set<string>();
+async function showApproval(r: VoiceApproval) {
+  const service = breign;
+  const call = await service.approvalCall(r);
+  if (service !== breign || resolvedApprovals.has(r.pendingToolCallId)) return;
+  closeApproval(r.pendingToolCallId, false);
+  const card = callCard(call, async (result) => {
+    try {
+      await service.submitCall(r.conversationId, r.messageId, r.pendingToolCallId, result);
+    } catch (e) {
+      throw new Error(await describeError(e));
+    }
+    setTimeout(() => card.remove(), 1500);
+  });
+  card.dataset.call = r.pendingToolCallId;
+  approvals.append(card);
+}
+function closeApproval(id?: string, resolved = true) {
+  if (id && resolved) resolvedApprovals.add(id);
+  for (const c of [...approvals.children] as HTMLElement[]) {
+    if (!id || c.dataset.call === id) c.remove();
+  }
+}
 
 function caption(kind: 'user' | 'agent', text: string) {
   const el = $(kind === 'user' ? 'caption-user' : 'caption-agent');
@@ -331,6 +373,11 @@ const transcriptLive = $('transcript-live');
 
 function updateHint(s: ConversationState = conversation.current) {
   if (!meetingActive) {
+    if (conversation.isNative) {
+      const busy = activity && (s === 'thinking' || s === 'transcribing');
+      $('hint').textContent = busy ? `${activity}…` : STATE_LABEL[s] + (s === 'idle' ? ' · voix native' : '');
+      return;
+    }
     const live = conversation.live && (s === 'idle' || s === 'user-speaking') ? ' · transcription en direct' : '';
     $('hint').textContent = STATE_LABEL[s] + live;
     return;
@@ -420,6 +467,7 @@ const meeting = new MeetingSession(voice, conversation, () => breign, () => sett
     meetingMicBtn.classList.toggle('active', on && source === 'mic');
     // En mode réunion, le micro ne déclenche plus de tour : c'est Breign qui réveille l'agent.
     conversation.vad.paused = on;
+    if (on) conversation.rest();
     updateHint();
   },
   onError: showError,
@@ -719,12 +767,13 @@ $('demo').addEventListener('click', () => {
 async function applySettings() {
   breign = new BreignService(settings);
   voice.lang = settings.lang;
-  conversation.closeStream(true); // nouvelle conversation : nouveau flux de transcription
+  conversation.reset(); // nouvelle conversation : nouvelle session vocale
   connectSocket();
   if (!breign.configured) {
     $('agent-name').textContent = '';
     return;
   }
+  void conversation.ensureNative();
   try {
     const agent = await breign.getAgent();
     $('agent-name').textContent = agent.name;

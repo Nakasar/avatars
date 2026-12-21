@@ -169,6 +169,26 @@ body[data-state='off'] .presence { opacity: 0; }
   background: rgba(10, 9, 8, 0.55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
 
+/* Autorisation d'un outil demandée pendant la conversation (cartes de world/interactions.ts) */
+.approvals { display: flex; flex-direction: column; gap: 8px; width: min(420px, 100%); margin: 0 auto; pointer-events: auto; }
+.approvals:empty { display: none; }
+.approvals .card {
+  text-align: left; font-size: 13px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 14px;
+  background: var(--panel); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); max-height: 46vh; overflow-y: auto;
+}
+.approvals .card p { margin: 0 0 6px; }
+.approvals .card [hidden] { display: none; }
+.approvals .card-title { font-weight: 600; color: var(--accent); }
+.approvals .card .hint { font-size: 12px; color: var(--muted); }
+.approvals .card pre { white-space: pre-wrap; overflow: auto; max-height: 140px; margin: 4px 0 6px; padding: 6px 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.35); font-size: 12px; }
+.approvals .card summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.approvals .card .opt { display: flex; gap: 8px; margin-bottom: 6px; }
+.approvals .card .opt-text { display: flex; flex-direction: column; }
+.approvals .card .opt-desc { font-size: 12px; color: var(--muted); }
+.approvals .card-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; margin-top: 8px; }
+.approvals .card-actions button { font-size: 13px; padding: 7px 12px; }
+.approvals .card-error { color: #ff9d8a; }
+
 /* Mode réunion : bouton actif + panneau de transcription */
 #meeting-btn.active, #meeting-mic-btn.active {
   background: color-mix(in srgb, var(--accent) 30%, transparent); border-color: var(--accent);

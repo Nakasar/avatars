@@ -17,6 +17,7 @@ import {
   type MeetingSessionResponseUio,
   type MeetingUio,
   type TranscriptionSessionUio,
+  type VoiceSessionUio,
 } from '@breign/client';
 import { collectNativeActions, type NativeAction } from './nativeActions';
 import { breignConfig, isSignedIn } from './oauth';
@@ -82,6 +83,7 @@ export class BreignService {
   /** Conversation menée par l'application (réponses reçues sur la web socket). */
   appConversationId?: string;
   private authSecret?: Promise<string>;
+  private nativeVoice?: Promise<boolean>;
 
   constructor(readonly settings: BreignSettings) {
     // Clé API (X-API-Key) ou session OAuth (Authorization: Bearer, renouvelée au besoin).
@@ -113,15 +115,17 @@ export class BreignService {
    * jamais la mémoire de la page.
    */
   appAuthSecret(): Promise<string> {
-    this.authSecret ??= (async () => {
+    const secret = (this.authSecret ??= (async () => {
       const { appId, agentId } = this.settings;
       const apps = await this.apps.getAppsForAgentId(agentId);
       const app = apps.find((a) => a.id === appId);
       if (!app) throw new Error('Application introuvable parmi celles de l’agent : vérifiez l’agent et l’application dans les réglages.');
+      // Breign ne le donne qu'aux comptes qui peuvent modifier l'agent.
+      if (!app.authSecret) throw new Error('votre compte ne peut pas lire le secret de cette application (droit de modifier l’agent requis).');
       return app.authSecret;
-    })();
-    this.authSecret.catch(() => (this.authSecret = undefined));
-    return this.authSecret;
+    })());
+    secret.catch(() => (this.authSecret = undefined));
+    return secret;
   }
 
   /**
@@ -151,6 +155,55 @@ export class BreignService {
     const { appId, lang } = this.settings;
     if (!appId || !this.appConversationId) throw new Error('Aucune conversation d’application ouverte.');
     return this.apps.createAppChatTranscriptionSession(appId, this.appConversationId, this.instance, { lang });
+  }
+
+  // ------------------------------------------------------------ Voix native (voice-to-voice)
+
+  /**
+   * L'agent converse-t-il en voix native ? C'est la configuration Breign qui décide : le mode
+   * vocal de l'application (`voiceMode: native`), ou la voix de l'agent quand il n'y a pas d'app.
+   */
+  hasNativeVoice(): Promise<boolean> {
+    const known = (this.nativeVoice ??= (async () => {
+      const { appId } = this.settings;
+      if (appId) return (await this.apps.getAppById(appId)).voiceMode === 'native';
+      return Boolean((await this.getAgent()).voice?.enabled);
+    })());
+    known.catch(() => (this.nativeVoice = undefined));
+    return known;
+  }
+
+  /** Conversation menée à la voix : celle de l'application, sinon celle de l'agent. */
+  get voiceConversationId() {
+    return this.settings.appId ? this.appConversationId : this.conversationId;
+  }
+
+  /**
+   * Ouvre une session vocale native, à la suite de la conversation en cours s'il y en a une.
+   * Chaque (re)connexion en demande une nouvelle : le ticket ne sert qu'une fois.
+   */
+  async openVoiceSession(): Promise<VoiceSessionUio> {
+    const { appId, agentId } = this.settings;
+    const language = this.settings.lang.split('-')[0] || undefined;
+    if (!appId) {
+      const s = await this.agents.createAgentVoiceSession(agentId, { conversationId: this.conversationId, language });
+      this.conversationId = s.conversationId;
+      return s;
+    }
+    const s = this.appConversationId
+      ? await this.apps.createAppChatVoiceSession(appId, this.appConversationId, this.instance, { language })
+      : await this.apps.createAppVoiceSession(appId, this.instance, undefined, { language });
+    this.appConversationId = s.conversationId;
+    return s;
+  }
+
+  /** Appel d'outil à autoriser, avec ses détails ; à défaut, ce que la session vocale en a dit. */
+  async approvalCall(r: { conversationId: string; messageId: string; pendingToolCallId: string; tool: string; arguments?: unknown }): Promise<ToolCallUio> {
+    const calls = await this.pendingCalls(r.conversationId, r.messageId).catch(() => []);
+    return (
+      calls.find((c) => c.callId === r.pendingToolCallId) ??
+      ({ callId: r.pendingToolCallId, tool: 'mcp_tool_approval', arguments: { tool: r.tool, arguments: r.arguments } } as unknown as ToolCallUio)
+    );
   }
 
   // ------------------------------------------------------------ Mode réunion (API meetings)
