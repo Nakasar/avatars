@@ -110,6 +110,19 @@ réglage « Instance de l'application », `VITE_BREIGN_INSTANCE_ID` ou `?instanc
 Un premier geste (« Commencer la conversation ») autorise le micro et le son, puis plus aucun
 bouton n'est nécessaire :
 
+- **Voix native (voice-to-voice)** (`conversation/NativeVoice.ts`) : si l'application est en mode
+  vocal **Natif** dans Breign (`voiceMode: native`), ou si, sans application, l'agent a une voix
+  native, l'avatar ouvre une session `POST /apps/{appId}/voice-sessions` (ou `/agents/{agentId}/voice-sessions`).
+  Rien à régler ici, le témoin affiche « voix native ». Le micro part en continu (PCM16) et la voix
+  de l'agent revient sur le même WebSocket, sans transcription ni synthèse intermédiaires :
+  - Breign détecte les tours ; à `speech.started`, l'avatar se tait et indique ce qui a été entendu ;
+  - le lip-sync suit le son joué, les actions (`app.action`) tombent au bon moment de la phrase ;
+  - pendant un outil, le témoin dit ce que fait l'agent ; une autorisation s'affiche en carte ;
+  - après 2 min sans parole, la session se ferme et **plus aucun audio n'est envoyé** ; elle se
+    rouvre, sur la même conversation, dès qu'on reparle. Une coupure réseau la rouvre aussi ;
+  - si la voix native est refusée ou indisponible, la conversation retombe sur les modes ci-dessous.
+
+  Le mode réunion et le chat du village ne l'utilisent pas.
 - **Détection de la voix** (`conversation/VoiceActivity.ts`) : niveau mesuré par trames de 20 ms
   face à un bruit de fond estimé en continu. La parole démarre après 160 ms de voix, avec 400 ms
   de pré-écoute pour ne pas couper la première syllabe, et le tour se termine après 750 ms de
@@ -185,6 +198,7 @@ src/
   main.ts                  assemblage : scène, avatar, conversation, sous-titres, réglages
   conversation/
     Conversation.ts        tours de parole, interruptions, état de l'avatar
+    NativeVoice.ts         voix native (voice-to-voice) : tours, interruptions, actions
     Meeting.ts             mode réunion : capture, API meetings, segments, notes
     VoiceActivity.ts       écoute continue du micro, détection de voix, WAV 16 kHz
   settings.ts              réglages (env → navigateur → URL)
@@ -197,6 +211,9 @@ src/
   actions/parse.ts         repérage et retrait des codes dans le texte, même en streaming
   breign/AppSocket.ts      web socket de l'application : authentification, ping, rejeu
   breign/TranscriptionStream.ts  transcription en flux : ticket, PCM16, partiels, reconnexion
+  breign/VoiceSession.ts   session voix native : ticket, audio dans les deux sens, veille, reconnexion
+  breign/pcm.ts            PCM16 et rééchantillonnage
+  avatar/PcmPlayer.ts      lecture en flux de la voix native, position entendue
   breign/nativeActions.ts  actions natives des messages Breign (image, vidéo, page web)
   conversation/AppReplies.ts  réponses reçues sur la socket : tours, ordre des phrases, médias
   avatar/Avatar.ts         chargement GLB (KTX2, meshopt, Draco), mise en pose, blendshapes,

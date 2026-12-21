@@ -152,6 +152,7 @@ async function loadWork(settings: AppSettings, orgId: string, agentIds: string[]
   const stocks = new Map<string, StockRes>();
   for (const a of artifacts) {
     const pid = a.project?.id ?? a.projectId;
+    if (!pid) continue; // artefact hors projet : aucun rayon de l'entrepôt ne lui correspond
     const st = stocks.get(pid) ?? stocks.set(pid, { kind: 'stock', id: pid, name: a.project?.name || 'Projet', agents: [], items: [] }).get(pid)!;
     st.items.push(a);
     if (String(a.addedBy?.type) === 'agent' && a.addedBy.id && !st.agents.includes(a.addedBy.id)) st.agents.push(a.addedBy.id);

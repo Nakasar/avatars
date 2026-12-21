@@ -7,6 +7,7 @@ import { safeStreamingText, stripActions } from '../actions/parse';
 import { toWav16k, VoiceActivity, type Utterance } from './VoiceActivity';
 import { AppReplies } from './AppReplies';
 import type { AppMessage } from '../breign/AppSocket';
+import { NativeVoice, type VoiceApproval } from './NativeVoice';
 import { TranscriptionStream, type TranscriptFrame } from '../breign/TranscriptionStream';
 
 /** Audio gardé avant le début de la parole, envoyé avec elle (première syllabe). */
@@ -29,6 +30,12 @@ export interface ConversationEvents {
   onNativeActions?: (actions: NativeAction[]) => void;
   /** Transcription en direct : `live` vrai tant que le flux est ouvert. */
   onLiveTranscription?: (live: boolean) => void;
+  /** Voix native : ce que l'agent est en train de faire (outil, attente) ; vide quand c'est fini. */
+  onActivity?: (label?: string) => void;
+  /** Voix native : autorisation demandée, ou (`undefined`) réglée ; sans id, toutes le sont. */
+  onApproval?: (request: VoiceApproval | undefined, resolvedId?: string) => void;
+  /** Voix native : la conversation a été reprise ailleurs, l'écoute s'est arrêtée ici. */
+  onReplaced?: (message: string) => void;
   /** Une nouvelle réponse commence à être dite. */
   onReplyStart?: () => void;
   /** `DO_ACTION` de l'application, au moment de sa phrase. */
@@ -39,6 +46,10 @@ export interface ConversationEvents {
 
 /**
  * Chef d'orchestre de la conversation vocale, sans bouton.
+ *
+ * **Voix native** (application en mode vocal `native`, ou agent avec une voix native) : le micro
+ * et la voix de l'agent passent par une session voice-to-voice, menée par `NativeVoice`. Si elle
+ * n'est pas disponible, la conversation retombe sur les modes suivants.
  *
  * **Transcription en flux** (app Breign et conversation ouverte) : le micro est streamé vers
  * la session de transcription de la conversation (`POST /apps/{appId}/chats/{chatId}/
@@ -84,6 +95,10 @@ export class Conversation {
   private streamChat?: string;
   /** Le flux n'est pas disponible (501, modèle sans flux…) : on ne réessaie plus. */
   private streamUnavailable = false;
+  /** Session voice-to-voice en cours : elle remplace transcription, envoi et synthèse. */
+  private native?: NativeVoice;
+  /** La voix native a échoué : on n'y revient qu'après un changement de réglages. */
+  private nativeUnavailable = false;
   private preRoll: Float32Array[] = [];
   /** L'audio du micro part dans le flux (quelqu'un parle, ou fin de phrase). */
   private sending = false;
@@ -109,7 +124,10 @@ export class Conversation {
     };
     voice.onSpeakingChange = (speaking) => {
       this.vad.avatarSpeaking = speaking;
-      if (speaking) this.setState('speaking');
+      if (speaking) {
+        this.setState('speaking');
+        if (this.native) this.getAvatar()?.setMode('speaking');
+      } else if (this.native && this.state === 'speaking') this.native.afterSpeech();
       // Entre deux phrases d'une réponse en streaming, l'avatar reste « en train de parler ».
       else if (this.state === 'speaking' && !(this.appMode && this.replies.active)) this.setState('idle');
     };
@@ -138,6 +156,7 @@ export class Conversation {
 
   /** Message reçu sur la web socket de l'application. */
   onAppMessage(m: AppMessage) {
+    if (this.native?.onAppMessage(m)) return;
     this.replies.handle(m);
   }
 
@@ -161,14 +180,83 @@ export class Conversation {
     this.voice.unlock();
     await this.vad.start();
     this.setState('idle');
+    await this.ensureNative();
     void this.ensureStream();
   }
 
   stop() {
     this.interrupt();
+    this.closeNative();
     this.closeStream();
     this.vad.stop();
     this.setState('off');
+  }
+
+  /** La conversation est en voix native (voice-to-voice). */
+  get isNative() {
+    return Boolean(this.native);
+  }
+
+  /**
+   * Passe en voix native si Breign est configuré ainsi. Appelée au démarrage de l'écoute et
+   * après un changement de réglages.
+   */
+  async ensureNative() {
+    const breign = this.getBreign();
+    if (this.native || this.nativeUnavailable || !breign.configured) return;
+    if (this.state === 'off') {
+      // Pas encore d'écoute : la réponse (gardée) évite d'attendre au premier geste.
+      void breign.hasNativeVoice().catch(() => undefined);
+      return;
+    }
+    let wanted = false;
+    try {
+      wanted = await breign.hasNativeVoice();
+    } catch (e) {
+      console.info('[conversation] mode vocal inconnu :', await describeError(e));
+    }
+    // L'écoute a pu s'arrêter, ou les réglages changer, pendant la requête.
+    if (!wanted || this.native || breign !== this.getBreign() || (this.state as ConversationState) === 'off') return;
+    this.interrupt();
+    this.closeStream();
+    const native = new NativeVoice(this.voice, breign, {
+      events: this.events,
+      avatar: () => this.getAvatar(),
+      setState: (s) => native === this.native && this.setState(s),
+      replyStarted: () => this.replyStarted(),
+      onFailed: (detail) => {
+        this.nativeUnavailable = true;
+        this.closeNative();
+        this.setState('idle');
+        this.events.onError?.(`${detail} Retour à la conversation phrase par phrase.`);
+        void this.ensureStream();
+      },
+      onReplaced: (detail) => {
+        this.stop();
+        this.events.onReplaced?.(detail);
+      },
+    });
+    this.native = native;
+    native.start();
+  }
+
+  private closeNative() {
+    const native = this.native;
+    this.native = undefined;
+    native?.close();
+  }
+
+  /** Ferme les sessions vocales : les réglages ont changé, la suite repart avec les nouveaux. */
+  reset() {
+    this.closeNative();
+    this.nativeUnavailable = false;
+    this.closeStream(true);
+    if (this.state !== 'off') this.setState('idle');
+  }
+
+  /** Met la session voix native en veille (mode réunion, page quittée) jusqu'à ce qu'on reparle à l'avatar. */
+  rest() {
+    this.native?.sleep();
   }
 
   /** La transcription en flux est ouverte (ou en reconnexion). */
@@ -183,7 +271,7 @@ export class Conversation {
   async ensureStream() {
     const breign = this.getBreign();
     const chat = breign.appConversationId;
-    if (!this.appMode || !chat || this.state === 'off' || this.streamUnavailable) return;
+    if (this.native || !this.appMode || !chat || this.state === 'off' || this.streamUnavailable) return;
     if (this.stream && this.streamChat === chat) return;
     this.closeStream();
     this.streamChat = chat;
@@ -234,6 +322,8 @@ export class Conversation {
 
   /** Trame du micro (20 ms) : envoyée au flux seulement pendant la parole. */
   private onMicFrame(f: Float32Array, rate: number) {
+    // En voix native, le micro part en continu : c'est Breign qui détecte les tours de parole.
+    if (this.native) return this.native.pushMic(f, rate, this.vad.paused);
     const stream = this.stream;
     if (!stream) return;
     if (!this.sending) {
@@ -304,6 +394,7 @@ export class Conversation {
   interrupt() {
     this.turn++;
     this.abort?.abort();
+    this.native?.interrupt();
     this.voice.stop();
     if (this.replies.active) {
       // On se tait tout de suite, sans attendre l'aller-retour ; Breign est prévenu ensuite.
@@ -314,6 +405,7 @@ export class Conversation {
 
   /** Message tapé au clavier : même parcours qu'un message dit à voix haute. */
   sendText(text: string) {
+    if (this.native) return void (text.trim() && this.native.sendText(text.trim()));
     this.interrupt();
     this.openUserText = '';
     void this.respond(text.trim());
@@ -363,6 +455,7 @@ export class Conversation {
   private spoken: string[] = [];
 
   private userStarted(bargeIn: boolean) {
+    if (this.native) return this.native.wake();
     this.startSending();
     const avatar = this.getAvatar();
     if (bargeIn || this.state === 'speaking') {
@@ -382,6 +475,7 @@ export class Conversation {
   }
 
   private userCancelled() {
+    if (this.native) return;
     if (this.sending && this.tailMs <= 0) {
       // Toux, clic : rien à transcrire, l'audio déjà parti sera ignoré par le serveur.
       this.sending = false;
@@ -393,6 +487,7 @@ export class Conversation {
   }
 
   private async userFinished(u: Utterance) {
+    if (this.native) return;
     if (this.live && this.sending) {
       // En flux : Breign transcrit et envoie le tour à l'agent lui-même (`avatar.turn`).
       this.tailMs = STREAM_TAIL_MS;
